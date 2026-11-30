@@ -19,7 +19,7 @@
 
 | App | Modules in `src/` besides `main.py` |
 |---|---|
-| `bifrost-mount` | `views/servers.py` (`build_servers_content`: one card per MinIO server; mounts, opens or unmounts it in a thread and reads its state from the backend, `active_mount_point`, instead of keeping it), `views/server_card.py` (`ServerCard`: name, endpoint, credentials expiry, mount point, Mount/Open, Unmount, Renew credentials; double-click = Mount; never calls the backend), `views/winfsp_dialog.py` (`prompt_install_winfsp`). The Renew dialog is shared (`show_renew_dialog`, see below). |
+| `bifrost-mount` | `views/servers.py` (`build_servers_content`: one card per MinIO server; mounts, opens or unmounts it in a thread and reads its state from the backend, `active_mount_point`, instead of keeping it; `mount(srv, check_disk=True)` first calls `backend.low_disk_gb()` and, if it returns a value, `_warn_low_disk` shows "Low disk space" with Cancel / "Mount anyway", which calls `mount(srv, check_disk=False)`), `views/server_card.py` (`ServerCard`: name, endpoint, credentials expiry, mount point, Mount/Open, Unmount, Renew credentials; double-click = Mount; never calls the backend), `views/winfsp_dialog.py` (`prompt_install_winfsp`). The Renew dialog is shared (`show_renew_dialog`, see below). |
 | `bifrost-transfer` | `web_session.py`, `meta_fields.py`, `views/shares.py` (`_build_shares_content`), `views/rclone_browser.py` (`build_rclone_browser` folder navigator), `views/local_fs.py` (`build_local_fs_browser`, `show_local_fs_modal`), `views/copy.py` (`_build_copy_content`), `views/tag_manager.py` (`_build_tag_manager_content`). |
 
 `build_rclone_browser` only exists in transfer (folder navigator).
