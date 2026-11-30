@@ -37,6 +37,7 @@ tests/
       test_update_flow.py          # check de versión y descarga, con requests.get sustituido
       test_processes.py            # reconocer los `rclone mount` en la salida de ps / PowerShell
       test_s3_mount.py             # el comando de montaje: servidor entero, solo lectura y opciones
+      test_disk_space.py           # el aviso de poco disco: umbral de 10 GB y carpeta de la caché
       test_rclone.py               # dónde se busca rclone: FLET_ASSETS_DIR, assets de la app, PATH
     ci/
       test_next_version.py         # versión de cada build según los commits, Release-As y notas de la release
@@ -113,7 +114,15 @@ significa "pasa" en cada grupo:
   capturada en Windows**: tiene la forma que esperamos de `Get-CimInstance`, así que el test
   valida nuestro análisis, no que Windows la devuelva así. También `server_mount_pids` (los
   rclone de un servidor entero: no `minio:bkt`, ni `minio-archive` para `minio`) y
-  `drive_letter_in` (la letra de `rclone mount minio: X:`).
+  `drive_letter_in` (la letra de `rclone mount minio: X:`). El test de `pids_serving` usa la
+  salida de macOS, así que parchea `normalized` con `posixpath`: el real, en Windows, pasaría las
+  `/` a `\` y no coincidiría con las líneas de `ps`.
+- **Aviso de poco disco** (`test_disk_space.py`): `low_disk_gb` devuelve los GB libres por
+  debajo de 10 GB y None con 10 GB o más o si no se puede leer el disco; `cache_dir` respeta
+  `--cache-dir` y, sin él, usa la carpeta de rclone en Windows; `free_cache_bytes` mira la
+  primera carpeta existente si la caché aún no existe. `shutil.disk_usage` va sustituido: no
+  mira el disco real, ni comprueba el diálogo de `views/servers.py`, ni las carpetas por defecto
+  de macOS y Linux.
 - **Comando de montaje** (`test_s3_mount.py`): `_mount_command` monta el servidor entero
   (`minio:`), en solo lectura y con las opciones de rendimiento en ese orden; `--allow-non-empty`
   solo fuera de Windows, y las opciones de caché que se pasan al arrancar la app van al final

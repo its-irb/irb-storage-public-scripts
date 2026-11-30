@@ -44,6 +44,12 @@ Use something else if:
    MinIO access pass needs renewing, BIFROST renews it first and comes back to
    mount (if that renewal fails, see "If something goes wrong"). BIFROST checks
    that the server really answers before it says **Mounted!** and opens it.
+
+   Before mounting, if your computer's disk has **less than 10 GB free**, a
+   **Low disk space** window appears. BIFROST keeps on that disk a copy of the
+   files you open (see "Limits"), and with so little space left some large
+   files may fail to open. Click **Cancel** to free up space first (and click
+   **Mount** again afterwards), or **Mount anyway** to continue.
 4. If the server is already mounted, the button says **Open** and just opens
    it again. If macOS disconnected it (for example, after you clicked
    **Disconnect** when the connection was lost), BIFROST mounts it again.
@@ -82,7 +88,11 @@ Bifrost mount also unmounts the servers it mounted.
   them. If it is too slow, copy the data you need with Bifrost transfer.
 - The files you read are kept for a while on your computer to open them
   faster (up to about 10 GB per server; a file you have not read for an hour
-  is removed).
+  is removed). If your disk has less than 10 GB free, BIFROST warns you
+  before mounting (**Low disk space**): large files may then fail to open.
+  BIFROST checks the free space only when you click **Mount**, not while the
+  server stays mounted, so if you open many large files, keep an eye on your
+  free space.
 - On Windows, mounting depends on WinFsp being installed and working.
 
 ## If something goes wrong
@@ -96,6 +106,7 @@ Bifrost mount also unmounts the servers it mounted.
 | **The folder did not respond** | MinIO did not answer in time. Check that the Nexica VPN is on and try again. |
 | **Could not unmount** | Close the windows or programs that are using the folder and click **Unmount** again. |
 | **Could not mount the server** with folders "mounted by the previous version of Bifrost mount" | An older version of the app left some buckets mounted and a program still has a file open in them. Close it and click **Mount** again. |
+| **Low disk space** appears when you click **Mount** | Your computer's disk has less than 10 GB free. Click **Cancel**, free up space (empty the Recycle Bin, delete files you no longer need) and click **Mount** again. **Mount anyway** works, but large files may fail to open. |
 | **No free drive letter** (Windows) | Unmount a server you do not need, or disconnect a drive, and try again. |
 | A file you just added to MinIO does not appear | Close the files open from that server, click **Unmount** and mount it again (see "Expected result"). |
 | Windows: it does not mount, or a driver error appears | Accept the automatic WinFsp installation offered by the app, or install it from `winfsp.dev`, then try again. |

@@ -3,6 +3,8 @@ salida de `ps` (macOS/Linux) y de PowerShell (Windows), y encontrar el que sirve
 
 from __future__ import annotations
 
+import posixpath
+
 from bifrost_backend.mount import processes
 
 # Salida real de `ps -A -ww -o pid=,ucomm=,args=` en macOS con un montaje de fuse-t (recortada), más una copia de
@@ -59,6 +61,9 @@ def test_pids_serving_matches_the_whole_folder(monkeypatch):
     """…/bkt no es …/bkt2, y la carpeta de una copia no cuenta (solo se miran `rclone mount`)."""
     monkeypatch.setattr(processes, "rclone_mount_processes",
                         lambda: processes.parse_mount_processes(PS_OUTPUT, windows=False))
+    # La salida es de macOS: se normaliza como allí. `normalized` real, en Windows, pasaría las "/" a "\\" y
+    # no coincidiría con las líneas de `ps`.
+    monkeypatch.setattr(processes, "normalized", lambda path: posixpath.normpath(str(path)))
     assert processes.pids_serving("/Users/n/rclone-mounts/minio") == [8201]
     assert processes.pids_serving("/Users/n/rclone-mounts/minio/bkt2") == [8400]
     assert processes.pids_serving("/Users/n/rclone-mounts/minio/bkt") == []

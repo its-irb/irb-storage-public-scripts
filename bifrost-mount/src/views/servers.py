@@ -55,8 +55,9 @@ def build_servers_content(
         _show(srv, status, color)
 
     # ── Acciones ──────────────────────────────────────────────────────────
-    def mount(srv: str) -> None:
-        """Monta el servidor, o abre su carpeta si ya está montado. Antes, renueva las credenciales si hace falta."""
+    def mount(srv: str, check_disk: bool = True) -> None:
+        """Monta el servidor, o abre su carpeta si ya está montado. Antes, renueva las credenciales si hace falta y
+        avisa si queda poco disco para la caché (`check_disk=False`: el usuario ya lo ha visto y monta igualmente)."""
         if srv in busy:
             return
         mount_point = mount_points[srv]
@@ -66,6 +67,9 @@ def build_servers_content(
             return
         if backend.hay_que_renovar_credenciales(_profile(srv), usuario):
             on_credentials(srv, None)
+            return
+        if check_disk and (free_gb := backend.low_disk_gb()) is not None:
+            _warn_low_disk(srv, free_gb)
             return
         _start(srv, "Mounting...")
 
@@ -92,6 +96,24 @@ def build_servers_content(
             backend.ui_call(page, lambda: _after_mount(srv, mounted_at, error))
 
         backend.safe_thread(page, _do).start()
+
+    def _warn_low_disk(srv: str, free_gb: float) -> None:
+        """Poco disco para la caché: puede haber problemas al abrir archivos grandes. El usuario decide si monta."""
+        log.info("mount: %s low disk warning shown (%.1f GB free)", srv, free_gb)
+
+        def _mount_anyway(_e):
+            page.pop_dialog()
+            mount(srv, check_disk=False)
+
+        def _cancel(_e):
+            page.pop_dialog()
+
+        show_dialog(page, "Low disk space",
+                    f"Only {free_gb:.1f} GB are free on the disk BIFROST uses to cache the files you open.\n\n"
+                    "There may be problems opening large files. If you can, free up some space before mounting.",
+                    C_WARNING,
+                    actions=[btn_secondary("Cancel", on_click=_cancel),
+                             btn_primary("Mount anyway", on_click=_mount_anyway)])
 
     def _after_mount(srv: str, mounted_at: str | None, error) -> None:
         mount_points[srv] = mounted_at
