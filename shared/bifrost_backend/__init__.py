@@ -1,5 +1,5 @@
-import urllib3
+"""Backend compartido de BIFROST (common/, mount/ y transfer/).
 
-# Efecto global compartido por todo el backend (antes en backend.py): los
-# requests a MinIO internos usan verify=False.
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+Ninguna petición HTTPS desactiva la verificación del certificado, así que aquí ya no se silencian los avisos de
+urllib3 (InsecureRequestWarning): si volviera a aparecer uno, es que alguien ha puesto `verify=False`.
+"""

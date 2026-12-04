@@ -375,14 +375,32 @@ def main(page: ft.Page):
                     backend.ui_call(page, lambda ex_val=ex: show_dialog(page, "ITS privileges", str(ex_val), C_WARNING))
                     return
 
-                shares = backend.obtener_shares_accesibles(
-                    state["grupos_ldap"],
-                    creds_ldap["usuario"],
-                    creds_ldap["password"],
-                    state["credenciales_smb"]["usuario"],
-                    backend.EXCEPCION_FILERS,
-                    state["usar_privilegios"],
-                )
+                try:
+                    shares = backend.obtener_shares_accesibles(
+                        state["grupos_ldap"],
+                        creds_ldap["usuario"],
+                        creds_ldap["password"],
+                        state["credenciales_smb"]["usuario"],
+                        backend.EXCEPCION_FILERS,
+                        state["usar_privilegios"],
+                    )
+                except backend.ProxyError as ex:
+                    # Un fallo no se guarda como si fuera un éxito: sin credenciales_smb, volver a entrar en la
+                    # pantalla de shares lo intenta de nuevo (go_cifs usa lo guardado si las hay).
+                    state["credenciales_smb"] = None
+                    log.warning("netapp shares: could not be loaded (%s)", ex.motivo)
+                    backend.ui_call(page, lambda motivo=ex.motivo: show_screen(_build_shares_content(
+                        page,
+                        shares=[],
+                        usuario_actual=creds_ldap["usuario"],
+                        mounts_activos=state["mounts_activos"],
+                        grupos_ldap=state["grupos_ldap"],
+                        on_back=go_copy,
+                        on_admin_activated=on_admin_activated,
+                        error=motivo,
+                        on_retry=lambda: _load_and_show_shares(skip_groups),
+                    )))
+                    return
 
                 # Si estamos en modo admin y no hay shares, las credenciales
                 # admin son probablemente incorrectas — revertir y mostrar error.

@@ -22,6 +22,25 @@ log = logging.getLogger("bifrost.netapp")
 
 EXCEPCION_FILERS = ["filer12-svm-vm"]
 
+PROXY_URL = "https://netapp-api-proxy.sc.irbbarcelona.org/get-shares"
+_PROXY_TIMEOUT = (5, 30)   # segundos: conexión y respuesta (el proxy consulta la API de NetApp)
+_LOGGED_BODY = 200         # caracteres de una respuesta inesperada del proxy que van al log técnico (en una línea)
+
+
+class ProxyError(Exception):
+    """El proxy de NetApp no devolvió la lista de shares. `motivo` dice por qué:
+
+    "unreachable"  no se puede conectar con el proxy o no responde a tiempo
+    "tls"          no se pudo verificar su certificado (la contraseña no se llega a enviar)
+    "auth"         rechaza el usuario o la contraseña (HTTP 401 o 403)
+    "server"       error HTTP del proxy o de la API de NetApp que hay detrás
+    "response"     respondió, pero no con la lista de shares
+    """
+
+    def __init__(self, motivo: str):
+        super().__init__(motivo)
+        self.motivo = motivo
+
 
 def construir_credenciales_smb(
     credenciales_ldap: dict,
@@ -54,21 +73,44 @@ def obtener_shares_accesibles(
     excepcion_filers: list[str],
     usar_privilegios: bool = False,
 ) -> list[dict]:
-    """Obtiene la lista de shares SMB/CIFS accesibles para el usuario."""
-    URL = "https://netapp-api-proxy.sc.irbbarcelona.org/get-shares"
+    """Obtiene la lista de shares SMB/CIFS accesibles para el usuario.
+
+    Raises:
+        ProxyError: el proxy no devolvió la lista; `motivo` dice por qué. Una lista vacía quiere decir que el
+            usuario no tiene acceso a ningún share, no que algo haya fallado.
+    """
     try:
         respuesta = requests.post(
-            URL,
+            PROXY_URL,
             headers={"Content-Type": "application/json"},
             json={"username": username, "password": password},
-            verify=False,
+            timeout=_PROXY_TIMEOUT,
         )
-        respuesta.raise_for_status()
+    except requests.exceptions.SSLError as e:           # antes que ConnectionError, de la que hereda
+        log.warning("netapp shares: could not verify the proxy certificate: %s", e)
+        raise ProxyError("tls") from e
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        log.warning("netapp shares: proxy unreachable: %s", e)
+        raise ProxyError("unreachable") from e
+    except requests.exceptions.RequestException as e:
+        log.warning("netapp shares: request to the proxy failed: %s", e)
+        raise ProxyError("server") from e
+
+    cuerpo = " ".join(respuesta.text.split())[:_LOGGED_BODY]
+    if respuesta.status_code in (401, 403):
+        log.warning("netapp shares: the proxy rejected the credentials: http=%s body=%s", respuesta.status_code, cuerpo)
+        raise ProxyError("auth")
+    if not respuesta.ok:
+        log.warning("netapp shares: proxy error: http=%s body=%s", respuesta.status_code, cuerpo)
+        raise ProxyError("server")
+    try:
         raw = respuesta.json()
         data = json.loads(raw) if isinstance(raw, str) else raw
-    except Exception as e:
-        log.warning("netapp shares: request to the proxy failed: %s", e)
-        return []
+        registros = data["records"]
+    except (ValueError, TypeError, KeyError) as e:
+        # p. ej. "Error al obtener shares desde NetApp: ...": el proxy lo devuelve con un 200
+        log.warning("netapp shares: unexpected response from the proxy: %s", cuerpo)
+        raise ProxyError("response") from e
 
     grupos_set = {g.strip().lower() for g in grupos_usuario}
 
@@ -83,7 +125,7 @@ def obtener_shares_accesibles(
         return s
 
     resultado = []
-    for share in data.get("records", []):
+    for share in registros:
         if share["svm"]["name"] not in excepcion_filers:
             for acl in share.get("acls", []):
                 user_or_group = acl.get("user_or_group", "")

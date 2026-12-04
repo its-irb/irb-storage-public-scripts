@@ -102,6 +102,7 @@ from .transfer.s3_tags import (
 from .transfer.smb import (
     EXCEPCION_FILERS,
     construir_credenciales_smb,
+    ProxyError,
     obtener_shares_accesibles,
     obtener_perfiles_rclone_config,
     crear_perfil_rclone_smb,

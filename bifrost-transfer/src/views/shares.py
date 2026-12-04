@@ -16,6 +16,15 @@ log = logging.getLogger("bifrost.netapp")
 # (depende de __name__), y las funciones de este módulo lo leen al ejecutarse.
 IS_WEB = False
 
+# Motivo (ProxyError.motivo) → texto de la pantalla cuando no se pudo cargar la lista de shares.
+_PROXY_ERRORS = {
+    "unreachable": "Could not reach the NetApp service. Check your network or VPN connection and try again.",
+    "tls":         "Could not verify the identity of the NetApp service. Your password was not sent. Contact ITS.",
+    "auth":        "The NetApp service rejected your credentials. Log in again; if it keeps failing, contact ITS.",
+    "server":      "The NetApp service returned an error. Try again later or contact ITS.",
+    "response":    "The NetApp service sent an unexpected answer. Try again later or contact ITS.",
+}
+
 
 # ============================================================================
 # VISTA: SELECCIÓN DE SHARES CIFS
@@ -29,7 +38,10 @@ def _build_shares_content(
     grupos_ldap: list,
     on_back: Callable,
     on_admin_activated: Callable,
+    error: str | None = None,
+    on_retry: Callable | None = None,
 ) -> ft.Control:
+    """`error`: motivo (`ProxyError.motivo`) si no se pudo cargar la lista; con `on_retry` se ofrece reintentar."""
 
     recursos_cifs_dict = backend.construir_recursos_cifs_dict(shares, usuario_actual)
 
@@ -47,16 +59,20 @@ def _build_shares_content(
                             ft.Container(expand=True),
                             ft.Column(
                                 [
-                                    ft.Icon(ft.Icons.FOLDER_OFF_OUTLINED,
-                                            color=C_TEXT_DIM, size=48),
-                                    ft.Text("No accessible shares found.",
+                                    ft.Icon(ft.Icons.ERROR_OUTLINE if error else ft.Icons.FOLDER_OFF_OUTLINED,
+                                            color=C_ERROR if error else C_TEXT_DIM, size=48),
+                                    ft.Text("Could not load the NetApp shares." if error
+                                            else "No accessible shares found.",
                                             size=16, color=C_TEXT),
                                     ft.Text(
-                                        "This may be due to network issues or lack of permissions.\n"
+                                        _PROXY_ERRORS.get(error, _PROXY_ERRORS["server"]) if error else
+                                        "You do not have access to any NetApp share.\n"
                                         "Contact ITS if you believe this is an error.",
                                         size=12, color=C_TEXT_DIM,
                                         text_align=ft.TextAlign.CENTER,
                                     ),
+                                    *([btn_secondary("Retry", icon=ft.Icons.REFRESH, on_click=lambda e: on_retry())]
+                                      if error and on_retry else []),
                                 ],
                                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                                 spacing=12,
