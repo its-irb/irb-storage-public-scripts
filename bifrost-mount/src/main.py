@@ -51,8 +51,10 @@ except Exception:
     pass
 
 # Log técnico: consola + fichero por sesión en la carpeta estándar del SO (common/logs.py)
-backend.setup_logging("mount", is_web=False, version=__version__)
+_log_file = backend.setup_logging("mount", is_web=False, version=__version__)
 log = logging.getLogger("bifrost.mount")
+# Sin volcados de memoria (llevan contraseñas) y con traza de texto si el proceso se cae (common/proceso_seguro.py)
+backend.proteger_proceso(_log_file)
 
 # Cierre: desmontar los servidores al salir, también si DCV/Open OnDemand mata la sesión con una señal
 # (si no, el montaje FUSE queda colgado para la siguiente sesión). Una sola vez por proceso.

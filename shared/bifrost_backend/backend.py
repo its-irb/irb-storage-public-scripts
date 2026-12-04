@@ -48,6 +48,7 @@ from .common.logs import (
     export_logs_zip,
     EXPORTED_SESSIONS,
 )
+from .common.proceso_seguro import proteger_proceso
 from .common.rclone_output import (
     MAX_CURRENT,
     short_name,

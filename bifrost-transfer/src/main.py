@@ -113,8 +113,10 @@ except Exception:
 # fichero por sesión en la carpeta estándar del SO (las apps empaquetadas no
 # tienen consola). Web/OOD: solo stdout, que acaba en output.log de la sesión.
 # ============================================================================
-backend.setup_logging("transfer", is_web=IS_WEB, version=backend.__version__)
+_log_file = backend.setup_logging("transfer", is_web=IS_WEB, version=backend.__version__)
 log = logging.getLogger("bifrost.transfer")
+# Sin volcados de memoria (llevan contraseñas) y con traza de texto si el proceso se cae (common/proceso_seguro.py)
+backend.proteger_proceso(_log_file)
 
 # ============================================================================
 # CIERRE — una sola limpieza por proceso (common/shutdown.py). En web hay una
