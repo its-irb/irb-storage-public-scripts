@@ -6,7 +6,7 @@ import configparser
 import subprocess
 import uuid
 
-from ..common.rclone import _subprocess_kwargs, get_rclone_executable, obtener_ruta_rclone_conf, rclone_lsd
+from ..common.rclone import obscurecer, obtener_ruta_rclone_conf, rclone_lsd
 
 
 def crear_perfil_rclone_sftp(
@@ -17,7 +17,7 @@ def crear_perfil_rclone_sftp(
     password: str,
 ) -> None:
     """Crea (o reemplaza) un perfil SFTP temporal en rclone.conf."""
-    rclone = get_rclone_executable()
+    password_obscurecida = obscurecer(password)
     config_path = obtener_ruta_rclone_conf()
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config = configparser.ConfigParser()
@@ -29,11 +29,7 @@ def crear_perfil_rclone_sftp(
         "host": host,
         "port": port,
         "user": username,
-        "pass": subprocess.check_output(
-            [rclone, "obscure", password],
-            text=True,
-            **_subprocess_kwargs(),
-        ).strip(),
+        "pass": password_obscurecida,
     }
     with open(config_path, "w") as f:
         config.write(f)

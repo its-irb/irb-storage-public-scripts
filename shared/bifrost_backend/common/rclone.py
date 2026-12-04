@@ -103,6 +103,29 @@ def _subprocess_kwargs() -> dict:
     return {}
 
 
+_OBSCURE_TIMEOUT = 15  # segundos
+
+
+def obscurecer(password: str) -> str:
+    """Ofusca `password` con `rclone obscure` para guardarla en un perfil de rclone.conf.
+
+    La contraseña viaja por la entrada estándar (`obscure -`), no como argumento: los argumentos de un proceso los
+    puede leer cualquier usuario del equipo (`ps`, `/proc/<pid>/cmdline`) y el mensaje de un `CalledProcessError` los
+    incluye. Va en bytes UTF-8: con `text=True` Python usaría la codificación local (cp1252 en Windows) y rclone
+    espera UTF-8.
+
+    Raises:
+        subprocess.CalledProcessError: rclone falló; `stderr` trae su mensaje.
+        subprocess.TimeoutExpired: rclone no respondió en `_OBSCURE_TIMEOUT` segundos.
+    """
+    resultado = subprocess.run(
+        [get_rclone_executable(), "obscure", "-"],
+        input=password.encode("utf-8"), capture_output=True, check=True, timeout=_OBSCURE_TIMEOUT,
+        **_subprocess_kwargs(),
+    )
+    return resultado.stdout.decode("ascii").strip()
+
+
 @lru_cache(maxsize=1)
 def obtener_ruta_rclone_conf() -> Path:
     """Ejecuta `rclone config file` y devuelve la ruta absoluta al rclone.conf activo."""

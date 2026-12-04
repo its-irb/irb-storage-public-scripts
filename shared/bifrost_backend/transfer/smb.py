@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
-from ..common.rclone import _subprocess_kwargs, get_rclone_executable, obtener_ruta_rclone_conf
+from ..common.rclone import get_rclone_executable, obscurecer, obtener_ruta_rclone_conf
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
 )
@@ -122,7 +122,7 @@ def crear_perfil_rclone_smb(
     password: str,
 ) -> None:
     """Crea (o reemplaza) un perfil SMB en rclone.conf."""
-    rclone = get_rclone_executable()
+    password_obscurecida = obscurecer(password)
     config_path = obtener_ruta_rclone_conf()
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config = configparser.ConfigParser()
@@ -134,11 +134,7 @@ def crear_perfil_rclone_smb(
         "domain": "IRBBARCELONA",
         "host":   host,
         "user":   username,
-        "pass":   subprocess.check_output(
-            [rclone, "obscure", password],
-            text=True,
-            **_subprocess_kwargs(),
-        ).strip(),
+        "pass":   password_obscurecida,
     }
     with open(config_path, "w") as f:
         config.write(f)
@@ -150,20 +146,15 @@ def actualizar_password_perfiles_rclone(
     rclone_config_path: str | None = None,
 ) -> None:
     """Actualiza la contraseña de todos los perfiles SMB del usuario."""
-    rclone = get_rclone_executable()
     if not rclone_config_path:
         rclone_config_path = obtener_ruta_rclone_conf()
     config = configparser.ConfigParser()
     config.read(rclone_config_path)
     try:
-        resultado = subprocess.run(
-            [rclone, "obscure", nueva_password],
-            capture_output=True, text=True, check=True,
-            **_subprocess_kwargs(),
-        )
-        password_obscurecida = resultado.stdout.strip()
-    except subprocess.CalledProcessError as e:
-        log.warning("netapp: could not obscure the password of the SMB profiles: %s", e.stderr.strip())
+        password_obscurecida = obscurecer(nueva_password)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        detalle = (e.stderr or b"").decode(errors="replace").strip() or type(e).__name__
+        log.warning("netapp: could not obscure the password of the SMB profiles: %s", detalle)
         return
     perfiles = [s for s in config.sections()
                 if s.startswith(f"{usuario}-smbmount-") and config[s].get("type") == "smb"]
