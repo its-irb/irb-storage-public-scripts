@@ -204,9 +204,9 @@ def build_credentials_content(
             return
 
         panel("\n✅ Credentials obtained successfully.", C_ACCENT)
-        panel("   Writing to rclone config...", C_TEXT_DIM)
+        panel("   Keeping them in memory for this session...", C_TEXT_DIM)
 
-        backend.configure_rclone(
+        backend.guardar_credenciales_minio(
             creds["AccessKeyId"],
             creds["SecretAccessKey"],
             creds["SessionToken"],
@@ -220,8 +220,9 @@ def build_credentials_content(
             panel(f"   New credentials expire in: {new_info.remaining_text()}", C_ACCENT)
             log.info("credentials: renewed profile=%s expiry=%s", perfil_rclone, new_info.remaining_text())
         else:
-            panel("⚠️  Could not verify the new token in rclone config.", C_WARNING)
-            log.warning("credentials: renewed profile=%s, but the new token could not be read back", perfil_rclone)
+            panel("⚠️  Could not read the expiry of the new token.", C_WARNING)
+            log.warning("credentials: renewed profile=%s, but the expiry of the new token could not be read",
+                        perfil_rclone)
 
         panel(f"\n✅ Done. {done_message}", C_ACCENT)
 

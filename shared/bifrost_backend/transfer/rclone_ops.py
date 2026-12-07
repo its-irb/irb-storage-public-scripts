@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 
+from ..common.perfiles_rclone import entorno_para
 from ..common.rclone import _subprocess_kwargs, get_rclone_executable, rclone_lsd
 
 
@@ -32,6 +33,7 @@ def rclone_lsjson(perfil: str, path: str = "", timeout: int = 15) -> list[dict]:
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=entorno_para(perfil),
         **_subprocess_kwargs(),
     )
     if result.returncode != 0:
@@ -56,6 +58,7 @@ def rclone_list_files_only(perfil_rclone: str, bucket: str, prefix: str, timeout
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=entorno_para(perfil_rclone),
         **_subprocess_kwargs(),
     )
     if result.returncode != 0:

@@ -22,7 +22,7 @@ from .common.rclone import (
 )
 from .common.auth import (
     get_credentials,
-    configure_rclone,
+    guardar_credenciales_minio,
     get_session_info,
     hay_que_renovar_credenciales,
     validar_credenciales_ldap,

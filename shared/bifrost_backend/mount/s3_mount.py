@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
+from ..common.perfiles_rclone import entorno_para
 from ..common.rclone import get_rclone_executable
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
@@ -96,7 +97,7 @@ def mount_profile(perfil: str) -> str:
         BucketMountsBusyError: quedan montajes por bucket de la versión anterior con ficheros abiertos.
         MountError: cualquier otro fallo del montaje, ya traducido para el usuario.
     """
-    env = fuse_env()
+    env = entorno_para(perfil, base=fuse_env())   # solo las credenciales de este servidor
     existing = active_mount_point(perfil, scan=True)
     if existing:
         log.info("mount %s: already mounted at %s", perfil, existing)

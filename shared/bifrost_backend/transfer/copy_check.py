@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from sys import platform as sys_platform
 
+from ..common.perfiles_rclone import entorno_para, nombre_de_remoto
 from ..common.rclone import _get_user_agent, _subprocess_kwargs, get_rclone_executable
 from ..common.rclone_output import FAILED, UNEXPECTED, RunSummary
 from .s3_tags import construir_tag_string
@@ -62,13 +63,15 @@ def _comando_para_log(comando: list[str], tag_keys: list[str]) -> str:
     return " ".join(shlex.quote(a) for a in shown)
 
 
-def _ejecutar(operacion: str, comando: list[str], summary: RunSummary, log_fn, expose_proceso) -> int:
-    """Lanza rclone, pasa su salida por `summary` y devuelve el código de salida."""
+def _ejecutar(operacion: str, comando: list[str], summary: RunSummary, log_fn, expose_proceso, env: dict) -> int:
+    """Lanza rclone con el entorno `env` (lleva las credenciales de los perfiles que usa), pasa su salida por
+    `summary` y devuelve el código de salida."""
     # Prioridad baja para que el proceso de la app (Hypercorn en web) siempre pueda ejecutarse aunque rclone
     # sature los núcleos. nice(10): Linux/macOS; en Windows no hay preexec_fn.
     _preexec = (lambda: os.nice(10)) if sys_platform != "win32" else None
     proceso = subprocess.Popen(
         comando,
+        env=env,
         stdin=subprocess.DEVNULL,            # rclone nunca debe quedarse esperando una respuesta
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -184,7 +187,8 @@ def ejecutar_rclone_copy(
             *flags_adicionales,
         ]
         log.info("copy command: %s", _comando_para_log(comando, [k for k, v in metadatos_dict.items() if v]))
-        rc = _ejecutar("copy", comando, summary, log_fn, expose_proceso)
+        rc = _ejecutar("copy", comando, summary, log_fn, expose_proceso,
+                       entorno_para(destino_perfil, nombre_de_remoto(origen)))
     except Exception as e:
         log.exception("copy could not run")
         summary.add_internal_error(str(e))
@@ -230,7 +234,8 @@ def ejecutar_rclone_check(
                         "--error", str(reports["error"])]
         comando += flags_adicionales
         log.info("check command: %s", " ".join(shlex.quote(a) for a in comando))
-        rc = _ejecutar("check", comando, summary, log_fn, expose_proceso)
+        rc = _ejecutar("check", comando, summary, log_fn, expose_proceso,
+                       entorno_para(destino_perfil, nombre_de_remoto(origen)))
     except Exception as e:
         log.exception("check could not run")
         summary.add_internal_error(str(e))
@@ -266,6 +271,7 @@ def es_directorio_rclone(ruta_rclone: str, config_path: str) -> bool:
     try:
         resultado = subprocess.run(
             [rclone, "lsjson", ruta_rclone, "--config", config_path],
+            env=entorno_para(nombre_de_remoto(ruta_rclone)),
             capture_output=True,
             check=True,
             encoding="utf-8",

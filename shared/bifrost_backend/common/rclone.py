@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from sys import platform as sys_platform
 
+from .perfiles_rclone import entorno_para
 
 
 _rclone_version_cache: str | None = None
@@ -186,6 +187,7 @@ def rclone_lsd(perfil: str, path: str = "", timeout: int = 15) -> list[str]:
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=entorno_para(perfil),
         **_subprocess_kwargs(),
     )
     if result.returncode != 0:

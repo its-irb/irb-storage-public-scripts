@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import configparser
 import logging
 import threading
 import time
@@ -14,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..common.constants import DEFAULT_S3_REGION
-from ..common.rclone import obtener_ruta_rclone_conf
+from ..common.perfiles_rclone import SESION
 from ..common.rclone_output import (
     MAX_REPORTED_NAMES, UserIssue, by_cause, duration_text, error_text, issue_for_exception,
 )
@@ -31,20 +30,23 @@ _PERMISSION_STOP_AFTER = 20
 
 
 def get_s3_client_from_profile(profile_name: str, endpoint: str):
-    """Crea un cliente boto3 S3 con las credenciales STS del perfil rclone dado."""
+    """Crea un cliente boto3 S3 con las credenciales STS del perfil dado, guardadas en memoria.
+
+    Raises:
+        KeyError: no hay credenciales de ese perfil en esta sesión.
+    """
     import boto3
-    config_path = obtener_ruta_rclone_conf()
-    config = configparser.ConfigParser()
-    config.read(config_path)
-    section = config[profile_name]
-    region_name = section.get("region") or DEFAULT_S3_REGION
+    perfil = SESION.obtener(profile_name)
+    if perfil is None:
+        raise KeyError(profile_name)
+    region_name = perfil.opciones.get("region") or DEFAULT_S3_REGION
     log.info("S3 client: profile=%s endpoint=%s region=%s", profile_name, endpoint, region_name)
     return boto3.client(
         "s3",
         endpoint_url=endpoint,
-        aws_access_key_id=section["access_key_id"],
-        aws_secret_access_key=section["secret_access_key"],
-        aws_session_token=section.get("session_token") or None,
+        aws_access_key_id=perfil.secretos["access_key_id"],
+        aws_secret_access_key=perfil.secretos["secret_access_key"],
+        aws_session_token=perfil.secretos.get("session_token") or None,
         region_name=region_name,
     )
 

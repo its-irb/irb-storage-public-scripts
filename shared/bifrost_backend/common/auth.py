@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import configparser
 import logging
 import jwt
 import requests
@@ -15,7 +14,7 @@ from xml.etree import ElementTree as etree
 
 from .constants import LDAP_BASE_DN, STS_RENEWAL_THRESHOLD_DAYS
 from .ldap_server import es_error_tls, ldap_server
-from .rclone import obtener_ruta_rclone_conf
+from .perfiles_rclone import SESION, PerfilRclone
 
 log = logging.getLogger("bifrost.auth")
 
@@ -59,7 +58,19 @@ def get_credentials(endpoint: str, username: str, password: str, durationseconds
     return None
 
 
-def configure_rclone(
+def _datos_del_token(token: str) -> tuple[str | None, datetime | None]:
+    """Usuario y caducidad de un session_token STS (un JWT, sin verificar su firma: solo se lee).
+
+    Raises:
+        Exception: el token no es un JWT que se pueda leer.
+    """
+    payload = jwt.decode(token, options={"verify_signature": False})
+    exp = payload.get("exp")
+    return (payload.get("ldapUsername") or payload.get("sub"),
+            datetime.fromtimestamp(exp, tz=timezone.utc) if exp else None)
+
+
+def guardar_credenciales_minio(
     aws_access_key_id: str,
     aws_secret_access_key: str,
     aws_session_token: str,
@@ -67,34 +78,31 @@ def configure_rclone(
     profilename: str = "minio-gordo",
     extra_config: dict | None = None,
 ) -> None:
-    """Crea o actualiza un perfil S3/MinIO en rclone.conf con las credenciales STS."""
-    config_path = obtener_ruta_rclone_conf()
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-
-    config = configparser.ConfigParser()
-    if config_path.exists():
-        config.read(config_path)
-
-    if profilename not in config:
-        config[profilename] = {
-            "type":     "s3",
-            "provider": "Minio",
-            "acl":      "bucket-owner-full-control",
-            "env_auth": "false",
-        }
-    section = config[profilename]
-    section["endpoint"]          = endpoint
-    section["access_key_id"]     = aws_access_key_id
-    section["secret_access_key"] = aws_secret_access_key
-    section["session_token"]     = aws_session_token
-    # No comprobar ni crear el bucket antes de escribir: los buckets los crea ITS y los usuarios no tienen
-    # permiso para crearlos. Se escribe siempre para que también lo tengan los perfiles creados sin esta opción.
-    section["no_check_bucket"]   = "true"
-    for key, value in (extra_config or {}).items():
-        section[key] = str(value)
-
-    with open(config_path, "w") as f:
-        config.write(f)
+    """Guarda en memoria el perfil S3/MinIO con las credenciales STS. No escribe nada en disco: rclone las recibe por
+    variables de entorno (`perfiles_rclone.entorno_para`). Sustituye al perfil anterior del mismo nombre."""
+    try:
+        caduca = _datos_del_token(aws_session_token)[1]
+    except Exception:
+        caduca = None
+    opciones = {
+        "type":     "s3",
+        "provider": "Minio",
+        "acl":      "bucket-owner-full-control",
+        "env_auth": "false",
+        "endpoint": endpoint,
+        # No comprobar ni crear el bucket antes de escribir: los buckets los crea ITS y los usuarios no tienen
+        # permiso para crearlos.
+        "no_check_bucket": "true",
+    }
+    opciones.update({key: str(value) for key, value in (extra_config or {}).items()})
+    perfil = PerfilRclone(
+        profilename, opciones,
+        {"access_key_id": aws_access_key_id, "secret_access_key": aws_secret_access_key,
+         "session_token": aws_session_token},
+        caduca,
+    )
+    SESION.guardar(perfil)
+    log.debug("credentials: profile kept in memory (not written to disk)\n%s", perfil.vista())
 
 
 @dataclass(frozen=True)
@@ -125,33 +133,26 @@ class SessionInfo:
 
 def get_session_info(profile_name: str) -> SessionInfo | None:
     """
-    Lee el session_token del perfil rclone y lo decodifica una sola vez.
+    Lee el session_token del perfil guardado en memoria y lo decodifica una sola vez.
 
     Returns:
-        None si no se puede leer rclone.conf o el perfil no existe / no tiene token (= no hay credenciales).
+        None si el perfil no existe / no tiene token (= no hay credenciales en esta sesión).
         SessionInfo con usuario y remaining a None si el token existe pero no se puede leer.
     """
-    try:
-        config = configparser.ConfigParser(interpolation=None)
-        config.read(obtener_ruta_rclone_conf())   # read() ignora ficheros inexistentes
-    except Exception as e:
-        log.warning("credentials: could not read rclone.conf: %s", e)
-        return None
-
-    token = config[profile_name].get("session_token", "") if profile_name in config else ""
+    perfil = SESION.obtener(profile_name)
+    token = perfil.secretos.get("session_token", "") if perfil else ""
     if not token:
         log.debug("credentials: no session token for profile %s", profile_name)
         return None
 
     try:
-        payload = jwt.decode(token, options={"verify_signature": False})
+        usuario, caduca = _datos_del_token(token)
     except Exception as e:
         log.warning("credentials: could not decode the session token of profile %s: %s", profile_name, e)
         return SessionInfo()
 
-    exp = payload.get("exp")
-    remaining = datetime.fromtimestamp(exp, tz=timezone.utc) - datetime.now(timezone.utc) if exp else None
-    return SessionInfo(usuario=payload.get("ldapUsername") or payload.get("sub"), remaining=remaining)
+    remaining = caduca - datetime.now(timezone.utc) if caduca else None
+    return SessionInfo(usuario=usuario, remaining=remaining)
 
 
 def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = STS_RENEWAL_THRESHOLD_DAYS) -> bool:
