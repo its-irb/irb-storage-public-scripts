@@ -50,6 +50,7 @@ Fixes aplicados respecto al piloto inicial:
 import os
 import sys
 import io
+import subprocess
 import logging
 
 import flet as ft
@@ -158,7 +159,6 @@ def main(page: ft.Page):
         "credenciales_admin":    None,
         "credenciales_smb":      None,
         "shares_accesibles":     [],
-        "perfiles_configurados": [],
         "mounts_activos":        [],
         "servidor_minio":        None,
         "perfil_rclone":         None,
@@ -260,13 +260,6 @@ def main(page: ft.Page):
             _ws_clear(last_user)
         on_login_success(creds)
 
-    def _sweep_sftp_huerfanos() -> None:
-        """Borra los perfiles SFTP efímeros que quedaron de sesiones anteriores (al iniciar sesión)."""
-        try:
-            backend.limpiar_perfiles_rclone_con_prefijo("sftp-src-")
-        except Exception as ex:
-            log.warning("sftp: cleanup of leftover profiles failed: %s", ex)
-
     def on_login_success_with_restore(creds: dict, session: dict) -> None:
         """
         Called after password re-auth when restoring a previous web session.
@@ -289,14 +282,12 @@ def main(page: ft.Page):
         state["servidor_minio"]    = session["servidor_minio"]
         state["perfil_rclone"]     = session["perfil_rclone"]
         state["endpoint"]          = session["endpoint"]
-        backend.safe_thread(page, _sweep_sftp_huerfanos).start()
 
         # Jump straight to credentials-check → copy view
         _go_credentials_or_copy()
 
     def on_login_success(creds: dict):
         state["credenciales_ldap"] = creds
-        backend.safe_thread(page, _sweep_sftp_huerfanos).start()
         go_minio()
 
     def go_minio():
@@ -416,17 +407,15 @@ def main(page: ft.Page):
                     ))
                     return
 
-                backend.actualizar_password_perfiles_rclone(
-                    state["credenciales_smb"]["usuario"],
-                    state["credenciales_smb"]["password"],
-                )
-                perfiles = backend.configurar_perfiles_smb_si_faltan(
-                    shares,
-                    state["credenciales_smb"],
-                    backend.obtener_perfiles_rclone_config(),
-                )
+                try:
+                    backend.registrar_perfiles_smb(shares, state["credenciales_smb"])
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as ex:
+                    state["credenciales_smb"] = None
+                    log.warning("netapp: could not prepare the SMB profiles: %s", type(ex).__name__)
+                    backend.ui_call(page, lambda: show_dialog(
+                        page, "NetApp", "Could not prepare the credentials for the NetApp shares.", C_ERROR))
+                    return
                 state["shares_accesibles"]     = shares
-                state["perfiles_configurados"] = perfiles
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
 
                 def _show():

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import configparser
 import json
 import logging
 import os
@@ -12,7 +11,8 @@ import subprocess
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
-from ..common.rclone import get_rclone_executable, obscurecer, obtener_ruta_rclone_conf
+from ..common.perfiles_rclone import SESION, PerfilRclone, entorno_para
+from ..common.rclone import get_rclone_executable, obscurecer
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
 )
@@ -146,68 +146,41 @@ def obtener_shares_accesibles(
     return resultado
 
 
-def obtener_perfiles_rclone_config(config_path=None) -> list[str]:
-    """Lee el rclone.conf y devuelve los nombres de los perfiles configurados."""
-    config_path = obtener_ruta_rclone_conf()
-    log.debug("netapp: rclone config %s", config_path)
-    if not os.path.exists(config_path):
-        return []
-    config = configparser.ConfigParser()
-    config.read(config_path)
-    return config.sections()
+def nombre_perfil_smb(usuario: str, host: str) -> str:
+    """Nombre del perfil rclone de un servidor SMB para un usuario."""
+    return f"{usuario}-smbmount-{host}"
 
 
-def crear_perfil_rclone_smb(
-    nombre_perfil: str,
-    host: str,
-    username: str,
-    password: str,
-) -> None:
-    """Crea (o reemplaza) un perfil SMB en rclone.conf."""
-    password_obscurecida = obscurecer(password)
-    config_path = obtener_ruta_rclone_conf()
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    config = configparser.ConfigParser()
-    config.read(config_path)
-    if nombre_perfil in config:
-        config.remove_section(nombre_perfil)
-    config[nombre_perfil] = {
-        "type":   "smb",
-        "domain": "IRBBARCELONA",
-        "host":   host,
-        "user":   username,
-        "pass":   password_obscurecida,
-    }
-    with open(config_path, "w") as f:
-        config.write(f)
+def perfil_smb(nombre_perfil: str, host: str, username: str, password: str) -> PerfilRclone:
+    """Perfil rclone de un servidor SMB. La contraseña va ofuscada (`rclone obscure`, reversible: no es cifrado).
+
+    Raises:
+        subprocess.CalledProcessError, subprocess.TimeoutExpired: rclone no pudo ofuscar la contraseña.
+    """
+    return PerfilRclone(
+        nombre_perfil,
+        {"type": "smb", "domain": "IRBBARCELONA", "host": host, "user": username},
+        {"pass": obscurecer(password)},
+    )
 
 
-def actualizar_password_perfiles_rclone(
-    usuario: str,
-    nueva_password: str,
-    rclone_config_path: str | None = None,
-) -> None:
-    """Actualiza la contraseña de todos los perfiles SMB del usuario."""
-    if not rclone_config_path:
-        rclone_config_path = obtener_ruta_rclone_conf()
-    config = configparser.ConfigParser()
-    config.read(rclone_config_path)
-    try:
-        password_obscurecida = obscurecer(nueva_password)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        detalle = (e.stderr or b"").decode(errors="replace").strip() or type(e).__name__
-        log.warning("netapp: could not obscure the password of the SMB profiles: %s", detalle)
-        return
-    perfiles = [s for s in config.sections()
-                if s.startswith(f"{usuario}-smbmount-") and config[s].get("type") == "smb"]
-    if not perfiles:
-        log.debug("netapp: no SMB profiles of %s to update", usuario)
-        return
-    for section in perfiles:
-        config[section]["pass"] = password_obscurecida
-    with open(rclone_config_path, "w") as f:
-        config.write(f)
-    log.info("netapp: password updated in %d SMB profile(s) of %s", len(perfiles), usuario)
+def registrar_perfiles_smb(shares: list[dict], credenciales_smb: dict) -> list[str]:
+    """Guarda en memoria un perfil SMB por cada servidor de `shares` (sustituye al que hubiera: así se actualiza la
+    contraseña) y devuelve sus nombres. No se escribe nada en disco.
+
+    Raises:
+        subprocess.CalledProcessError, subprocess.TimeoutExpired: rclone no pudo ofuscar la contraseña.
+    """
+    usuario, password = credenciales_smb["usuario"], credenciales_smb["password"]
+    nombres = []
+    for host in dict.fromkeys(share["host"] for share in shares):   # sin repetir, en orden
+        nombre = nombre_perfil_smb(usuario, host)
+        perfil = perfil_smb(nombre, host, usuario, password)
+        SESION.guardar(perfil)
+        log.info("netapp: SMB profile %s kept in memory", nombre)
+        log.debug("netapp: rclone profile\n%s", perfil.vista())
+        nombres.append(nombre)
+    return nombres
 
 
 def generar_punto_montaje(usuario_actual: str, nombre_share: str) -> str:
@@ -241,12 +214,14 @@ def montar_share_rclone(
         f"{nombre_perfil}:/{share_path}", str(punto_montaje),
         "--vfs-cache-mode", "off",
         "--read-only",
-        "--config", str(obtener_ruta_rclone_conf()),
     ]
     if platform.system() == "Windows":
         comando.extend(["--volname", nombre_perfil])
     log.info("mounting NetApp share %s at %s", share_path, punto_montaje)
-    mount_and_wait(comando, Path(punto_montaje), rclone_log_path("netapp", share_path))
+    # Solo con las credenciales de este servidor. Un `rclone mount` vive tanto como el montaje y SMB se reconecta
+    # con la contraseña, así que la lleva en su entorno todo ese tiempo (lo leen solo el dueño y root).
+    env = entorno_para(nombre_perfil)
+    mount_and_wait(comando, Path(punto_montaje), rclone_log_path("netapp", share_path), env=env)
     mounts_activos.append({
         "mount_path":     str(punto_montaje),
         "remote_name":    nombre_perfil,
@@ -285,32 +260,6 @@ def desmontar_todos_los_shares(usuario_actual: str) -> None:
             drain_rclone_log(rclone_log_path("netapp", subdir.name), f"mount {subdir}")
 
 
-def configurar_perfiles_smb_si_faltan(
-    shares_accesibles: list,
-    credenciales_smb: dict,
-    perfiles_configurados: list,
-) -> list:
-    """Crea los perfiles rclone SMB que falten y devuelve la lista actualizada."""
-    shares_no_configurados = [
-        share for share in shares_accesibles
-        if f"{credenciales_smb['usuario']}-smbmount-{share['host']}"
-        not in perfiles_configurados
-    ]
-    if not shares_no_configurados:
-        return perfiles_configurados
-    for share in shares_accesibles:
-        nombre_perfil = f"{credenciales_smb['usuario']}-smbmount-{share['host']}"
-        if nombre_perfil not in perfiles_configurados:
-            crear_perfil_rclone_smb(
-                nombre_perfil=nombre_perfil,
-                host=share["host"],
-                username=credenciales_smb["usuario"],
-                password=credenciales_smb["password"],
-            )
-            log.info("netapp: rclone profile %s created for share %s", nombre_perfil, share["name"])
-    return obtener_perfiles_rclone_config()
-
-
 def montar_shares_seleccionados(
     recursos_seleccionados: list[str],
     recursos_cifs_dict: dict,
@@ -334,7 +283,7 @@ def construir_recursos_cifs_dict(shares: list, usuario_actual: str) -> dict:
         nombre_share = share["name"]
         remote_host  = share["host"]
         resultado[nombre_share] = {
-            "nombre_perfil": f"{usuario_actual}-smbmount-{remote_host}",
+            "nombre_perfil": nombre_perfil_smb(usuario_actual, remote_host),
             "punto_montaje":  generar_punto_montaje(usuario_actual, nombre_share),
             "remote_path":    nombre_share,
             "remote_host":    remote_host,

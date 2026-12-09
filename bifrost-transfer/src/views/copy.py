@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import threading
 import time
 from datetime import datetime
@@ -524,7 +525,7 @@ def _build_copy_content(
             return
 
         def _bg():
-            backend.eliminar_perfil_rclone(perfil)
+            backend.olvidar_perfil_sftp(perfil)
 
         backend.safe_thread(page, _bg).start()
         sftp_state["perfil"] = None
@@ -611,8 +612,11 @@ def _build_copy_content(
 
             def _validate():
                 perfil = backend.generar_nombre_perfil_sftp()
-                backend.crear_perfil_rclone_sftp(perfil, host, port, user, pwd)
-                ok, motivo = backend.validar_conexion_sftp(perfil)
+                try:
+                    backend.registrar_perfil_sftp(perfil, host, port, user, pwd)
+                    ok, motivo = backend.validar_conexion_sftp(perfil)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    ok, motivo = False, "other"
                 if ok:
                     sftp_state["perfil"] = perfil
                     sftp_state["host"]   = host
@@ -627,7 +631,7 @@ def _build_copy_content(
 
                     backend.ui_call(page, _success)
                 else:
-                    backend.eliminar_perfil_rclone(perfil)
+                    backend.olvidar_perfil_sftp(perfil)
                     mensajes = {
                         "auth":        "Incorrect username or password.",
                         "unreachable": f"Could not connect to {host}:{port}. Check the address and make sure the server is reachable from your network.",
