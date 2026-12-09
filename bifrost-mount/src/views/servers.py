@@ -30,7 +30,8 @@ def build_servers_content(
 
     `on_credentials(servidor, días)` lleva a la pantalla de credenciales: con `días=None`, la renovación automática
     antes de montar (al volver, `main` pasa `mount_on_load=servidor` y se monta); con días, la renovación a mano.
-    `on_back()` vuelve al login; lo montado sigue montado (esta pantalla lo vuelve a leer del backend al entrar).
+    `on_back()` vuelve al login. "Back to login" cierra la sesión: si hay algo montado, avisa y lo desmonta antes de
+    salir (si se confirma), y descarta las credenciales en memoria.
     """
     servers = {srv: cfg["IRB"] for srv, cfg in backend.MINIO_SERVERS.items()}
     mount_points: dict[str, str | None] = dict.fromkeys(servers)   # dónde está montado cada uno (None: no lo está)
@@ -55,6 +56,61 @@ def build_servers_content(
         _show(srv, status, color)
 
     # ── Acciones ──────────────────────────────────────────────────────────
+    def volver_al_login() -> None:
+        """"Back to login" es cerrar sesión: lo montado lleva las credenciales de esta sesión, así que se desmonta (con
+        confirmación) y se descartan las credenciales. Sin nada montado, sale directamente."""
+        if busy:
+            show_dialog(page, "Please wait", "BIFROST is still mounting, unmounting or checking a server. "
+                        "Try again in a moment.", C_WARNING)
+            return
+        montados = [s for s, p in mount_points.items() if p and backend.is_mounted(p)]
+
+        def _salir() -> None:
+            backend.olvidar_credenciales()
+            on_back()
+
+        if not montados:
+            _salir()
+            return
+
+        def _confirmar(e=None) -> None:
+            page.pop_dialog()
+            for s in montados:
+                _start(s, "Unmounting...")
+
+            def _do() -> None:
+                fallos = []
+                for s in montados:
+                    log.info("unmount: server=%s (back to login)", s)
+                    try:
+                        desmontado = backend.unmount_profile(_profile(s))
+                    except Exception:
+                        log.exception("unmount %s failed", s)
+                        desmontado = False
+                    if not desmontado:
+                        fallos.append(s)
+
+                def _despues() -> None:
+                    for s in montados:
+                        if s not in fallos:
+                            mount_points[s] = None
+                        _finish(s)
+                    if fallos:     # no se sale: algo sigue montado con las credenciales de esta sesión
+                        show_issue(page, backend.UNMOUNT_FAILED, is_web=False, context=", ".join(fallos),
+                                   screen="mount")
+                    else:
+                        _salir()
+                backend.ui_call(page, _despues)
+
+            backend.safe_thread(page, _do).start()
+
+        lista = "\n".join(f"  • {s}" for s in montados)
+        show_dialog(page, "Unmount before leaving?",
+                    f"Going back to the login closes your session, so these will be unmounted:\n{lista}\n\n"
+                    "Anything open from them (a file, a copy) will stop.", C_WARNING,
+                    actions=[btn_secondary("Cancel", on_click=lambda e: page.pop_dialog()),
+                             btn_primary("Unmount and go back", on_click=_confirmar)])
+
     def mount(srv: str) -> None:
         """Monta el servidor, o abre su carpeta si ya está montado. Antes, renueva las credenciales si hace falta."""
         if srv in busy:
@@ -167,7 +223,7 @@ def build_servers_content(
             ft.Container(
                 content=ft.Column(
                     [
-                        nav_bar("Back to login", on_back, usuario=usuario),
+                        nav_bar("Back to login", volver_al_login, usuario=usuario),
                         ft.Container(height=12),
                         section_title("MINIO SERVERS"),
                         ft.Container(height=6),

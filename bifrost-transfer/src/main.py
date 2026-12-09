@@ -295,10 +295,63 @@ def main(page: ft.Page):
     def _renovar_todo_y_seguir(creds: dict, despues) -> None:
         renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=despues)
 
+    def _volver_al_login() -> None:
+        """"Back to login" cierra la sesión: se descartan las credenciales en memoria y, si hay shares de NetApp
+        montados, se desmontan antes (con confirmación). Si hay una copia o un check en marcha no se sale: se
+        quedaría sin credenciales vigentes que renovar y sin su vista."""
+        usuario = (state["credenciales_ldap"] or {}).get("usuario")
+        sesion = _ws_load(usuario) if (IS_WEB and usuario) else None
+        if sesion and (sesion.get("copy_proceso") or {}).get("status") == "running":
+            show_dialog(page, "Operation in progress",
+                        "A copy or check is still running. Wait for it to finish, or cancel it, before going back "
+                        "to the login.", C_WARNING)
+            return
+        montados = [m["mount_path"] for m in state["mounts_activos"] if backend.is_mounted(m["mount_path"])]
+
+        def _salir() -> None:
+            state["mounts_activos"].clear()
+            state["credenciales_smb"] = None
+            state["shares_accesibles"] = []
+            state["usar_privilegios"] = False
+            state["credenciales_admin"] = None
+            backend.olvidar_credenciales()
+            go_login(resume=False)
+
+        if not montados:
+            _salir()
+            return
+
+        def _confirmar(e=None) -> None:
+            page.pop_dialog()
+            show_loading("Unmounting your NetApp shares...")
+
+            def _bg() -> None:
+                _desmontar_shares()
+                quedan = [p for p in montados if backend.is_mounted(p)]
+
+                def _despues() -> None:
+                    if quedan:     # no se sale: algo sigue montado con las credenciales de esta sesión
+                        go_minio()
+                        show_dialog(page, "Could not unmount",
+                                    "These NetApp shares are still mounted:\n" + "\n".join(f"  • {p}" for p in quedan)
+                                    + "\n\nClose whatever is using them and try again.", C_ERROR)
+                    else:
+                        _salir()
+                backend.ui_call(page, _despues)
+
+            backend.safe_thread(page, _bg).start()
+
+        lista = "\n".join(f"  • {p}" for p in montados)
+        show_dialog(page, "Unmount before leaving?",
+                    f"Going back to the login closes your session, so these NetApp shares will be unmounted:\n{lista}\n\n"
+                    "Anything open from them will stop.", C_WARNING,
+                    actions=[btn_secondary("Cancel", on_click=lambda e: page.pop_dialog()),
+                             btn_primary("Unmount and go back", on_click=_confirmar)])
+
     def go_minio():
         show_screen(build_minio_content(page, on_continue=on_minio_selected,
                                         no_ldap=NO_LDAP, is_web=IS_WEB,
-                                        on_back=lambda: go_login(resume=False),
+                                        on_back=_volver_al_login,
                                         usuario=state["credenciales_ldap"]["usuario"]))
 
     def on_minio_selected(eleccion: dict):
