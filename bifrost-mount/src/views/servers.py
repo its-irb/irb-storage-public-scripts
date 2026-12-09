@@ -9,7 +9,7 @@ from typing import Callable
 import flet as ft
 
 from bifrost_backend import backend
-from bifrost_backend.common.constants import NO_LDAP
+from bifrost_backend.common.constants import NO_LDAP, STS_MARGEN_MONTAJE_DIAS
 from bifrost_frontend.frontend import *
 
 from views.server_card import ServerCard
@@ -64,7 +64,7 @@ def build_servers_content(
             log.info("mount: %s is already mounted, opening %s", srv, mount_point)
             backend.open_in_file_browser(_openable(mount_point))
             return
-        if backend.hay_que_renovar_credenciales(_profile(srv), usuario):
+        if backend.hay_que_renovar_credenciales(_profile(srv), usuario, STS_MARGEN_MONTAJE_DIAS):
             on_credentials(srv, None)
             return
         _start(srv, "Mounting...")

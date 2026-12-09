@@ -27,3 +27,4 @@ from .views.credentials import build_credentials_content
 from .views.renew_dialog import show_renew_dialog
 from .views.password_dialog import pedir_contrasena
 from .views.entrada import renovar_todo_y_seguir
+from .views.margen import asegurar_margen

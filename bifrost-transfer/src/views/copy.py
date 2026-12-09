@@ -100,6 +100,13 @@ def _build_copy_content(
         if IS_WEB and on_cifs is not None
         else None
     )
+    # La caducidad que se ve se rehace al renovar sin salir de la pantalla (el aviso de antes de copiar)
+    expiry_slot = ft.Container(content=expiry_chip(backend.get_session_info(perfil_rclone)))
+
+    def _refresh_expiry() -> None:
+        expiry_slot.content = expiry_chip(backend.get_session_info(perfil_rclone))
+        page.update()
+
     server_bar = card(
         ft.Row(
             [
@@ -109,7 +116,7 @@ def _build_copy_content(
                         ft.Row(
                             [
                                 ft.Text(perfil_rclone, size=15, weight=ft.FontWeight.W_600, color=C_TEXT),
-                                expiry_chip(backend.get_session_info(perfil_rclone)),
+                                expiry_slot,
                             ],
                             spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
@@ -863,39 +870,44 @@ def _build_copy_content(
                         "\n".join(tag_errors), C_ERROR)
             return
 
-        _active_proceso["cancelled"] = False
-        _active_proceso["summary"] = None          # que no se vea el progreso de la operación anterior
-        _active_proceso["status"] = "running"
-        _set_running(True)
-        _start_progress_ticker()
+        def _lanzar_copia():
+            _active_proceso["cancelled"] = False
+            _active_proceso["summary"] = None          # que no se vea el progreso de la operación anterior
+            _active_proceso["status"] = "running"
+            _set_running(True)
+            _start_progress_ticker()
 
-        op, op_log = _new_operation("copy")
-        op_log(f"\n### Copy started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
-        op_log(f"📤 Copying {origen} to MinIO {perfil_rclone}:/{destino}\n")
-        # Todas las etiquetas del perfil, también las vacías: se escriben todas en cada fichero copiado. Solo
-        # las reciben los ficheros que se suban; el resumen final dice cuántos no se copiaron.
-        op_log("Tags for the files copied in this run:\n")
-        op_log("".join(f"  {k}: {v}\n" for k, v in metadatos.items()) + "\n")
+            op, op_log = _new_operation("copy")
+            op_log(f"\n### Copy started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
+            op_log(f"📤 Copying {origen} to MinIO {perfil_rclone}:/{destino}\n")
+            # Todas las etiquetas del perfil, también las vacías: se escriben todas en cada fichero copiado. Solo
+            # las reciben los ficheros que se suban; el resumen final dice cuántos no se copiaron.
+            op_log("Tags for the files copied in this run:\n")
+            op_log("".join(f"  {k}: {v}\n" for k, v in metadatos.items()) + "\n")
 
-        # Persist copy state so reconnecting sessions can see it
-        if IS_WEB and web_session is not None:
-            web_session["copy_origen"]  = origen
-            web_session["copy_destino"] = destino
+            # Persist copy state so reconnecting sessions can see it
+            if IS_WEB and web_session is not None:
+                web_session["copy_origen"]  = origen
+                web_session["copy_destino"] = destino
 
-        def _run_copy():
-            backend.ejecutar_rclone_copy(
-                origen=origen,
-                destino_perfil=perfil_rclone,
-                destino_path=destino,
-                metadatos_dict=metadatos,
-                flags_adicionales=flags,
-                log_fn=op_log,
-                on_finish=lambda summary: _on_operation_finish(op, summary),
-                expose_proceso=_active_proceso,
-                is_web=IS_WEB,
-            )
+            def _run_copy():
+                backend.ejecutar_rclone_copy(
+                    origen=origen,
+                    destino_perfil=perfil_rclone,
+                    destino_path=destino,
+                    metadatos_dict=metadatos,
+                    flags_adicionales=flags,
+                    log_fn=op_log,
+                    on_finish=lambda summary: _on_operation_finish(op, summary),
+                    expose_proceso=_active_proceso,
+                    is_web=IS_WEB,
+                )
 
-        backend.safe_thread(page, _run_copy).start()
+            backend.safe_thread(page, _run_copy).start()
+
+        asegurar_margen(page, perfil=perfil_rclone, endpoint=endpoint, extra_config=extra_config,
+                        usuario=credenciales_ldap["usuario"], no_ldap=NO_LDAP, operacion="copy",
+                        continuar=_lanzar_copia, on_renovado=_refresh_expiry)
 
     # ── Check ──────────────────────────────────────────────────────────────
     def do_check(e):
@@ -909,35 +921,40 @@ def _build_copy_content(
         if not _flags_or_warn(flags):
             return
 
-        _active_proceso["cancelled"] = False
-        _active_proceso["summary"] = None          # que no se vea el progreso de la operación anterior
-        _active_proceso["status"] = "running"
-        _set_running(True)
-        _start_progress_ticker()
+        def _lanzar_check():
+            _active_proceso["cancelled"] = False
+            _active_proceso["summary"] = None          # que no se vea el progreso de la operación anterior
+            _active_proceso["status"] = "running"
+            _set_running(True)
+            _start_progress_ticker()
 
-        op, op_log = _new_operation("check")
-        op_log(f"\n### Check started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
-        op_log(f"🔍 Checking {origen} against MinIO {perfil_rclone}:/{destino}\n\n")
+            op, op_log = _new_operation("check")
+            op_log(f"\n### Check started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
+            op_log(f"🔍 Checking {origen} against MinIO {perfil_rclone}:/{destino}\n\n")
 
-        # Persist state so a reconnecting session can restore form + cancel btn
-        if IS_WEB and web_session is not None:
-            web_session["copy_origen"]  = origen
-            web_session["copy_destino"] = destino
+            # Persist state so a reconnecting session can restore form + cancel btn
+            if IS_WEB and web_session is not None:
+                web_session["copy_origen"]  = origen
+                web_session["copy_destino"] = destino
 
-        def _run_check():
-            backend.ejecutar_rclone_check(
-                origen=origen,
-                destino_perfil=perfil_rclone,
-                destino_path=destino,
-                flags_adicionales=flags,
-                mounts_activos=mounts_activos,
-                log_fn=op_log,
-                on_finish=lambda summary: _on_operation_finish(op, summary),
-                expose_proceso=_active_proceso,
-                is_web=IS_WEB,
-            )
+            def _run_check():
+                backend.ejecutar_rclone_check(
+                    origen=origen,
+                    destino_perfil=perfil_rclone,
+                    destino_path=destino,
+                    flags_adicionales=flags,
+                    mounts_activos=mounts_activos,
+                    log_fn=op_log,
+                    on_finish=lambda summary: _on_operation_finish(op, summary),
+                    expose_proceso=_active_proceso,
+                    is_web=IS_WEB,
+                )
 
-        backend.safe_thread(page, _run_check).start()
+            backend.safe_thread(page, _run_check).start()
+
+        asegurar_margen(page, perfil=perfil_rclone, endpoint=endpoint, extra_config=extra_config,
+                        usuario=credenciales_ldap["usuario"], no_ldap=NO_LDAP, operacion="check",
+                        continuar=_lanzar_check, on_renovado=_refresh_expiry)
 
     # ── Guardar log ────────────────────────────────────────────────────────
     # El informe de cada operación se guarda solo al terminar (_write_report). "Save log" guarda además lo

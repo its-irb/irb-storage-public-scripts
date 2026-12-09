@@ -25,6 +25,7 @@ from .common.auth import (
     get_session_info,
     hay_que_renovar_credenciales,
     renovar_credenciales_de_todos,
+    renovar_perfil,
     validar_credenciales_ldap,
 )
 from .common.duracion_sts import duracion_sts_segundos

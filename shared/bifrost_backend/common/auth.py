@@ -14,7 +14,7 @@ from ldap3.utils.conv import escape_filter_chars
 from xml.etree import ElementTree as etree
 
 from .constants import LDAP_BASE_DN, MINIO_SERVERS, STS_MARGEN_DIAS
-from .duracion_sts import duracion_sts_segundos
+from .duracion_sts import duracion_sts_segundos, en_un_job
 from .ldap_server import es_error_tls, ldap_server
 from .perfiles_rclone import SESION, PerfilRclone
 from .secreto import Contrasena, revelar
@@ -158,9 +158,16 @@ def get_session_info(profile_name: str) -> SessionInfo | None:
     return SessionInfo(usuario=usuario, remaining=remaining)
 
 
-def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = STS_MARGEN_DIAS) -> bool:
+def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: float | None = None) -> bool:
     """True si hay que pedir a MinIO credenciales nuevas para `perfil`: no hay token, es de otro usuario, no se puede
-    leer o caduca en `umbral_dias` o menos. Deja la decisión en el log técnico."""
+    leer o caduca en `umbral_dias` o menos (por defecto `STS_MARGEN_DIAS`). Deja la decisión en el log técnico.
+
+    En Open OnDemand el margen es cero: las credenciales duran lo que el job (puede ser menos que el margen) y
+    renovarlas no las alarga, así que solo se piden de nuevo si ya han caducado o no son de este usuario."""
+    if en_un_job():
+        umbral_dias = 0
+    elif umbral_dias is None:
+        umbral_dias = STS_MARGEN_DIAS
     info = get_session_info(perfil)
     if info is None:
         log.info("credentials: profile=%s no token → renewal needed", perfil)
@@ -171,24 +178,34 @@ def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = S
     return renew
 
 
-def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, segundos: int) -> str:
-    """Pide credenciales STS de un servidor y las guarda en memoria. Devuelve "ok" o el motivo del fallo:
-    "denied" (MinIO no las dio: usuario o contraseña que no valen para ese servidor), "unreachable" (no se llega a él)
-    o "error"."""
-    irb = MINIO_SERVERS[servidor]["IRB"]
+def renovar_perfil(perfil: str, endpoint: str, usuario: str, contrasena: str | Contrasena,
+                   extra_config: dict | None = None, segundos: int | None = None) -> str:
+    """Pide credenciales STS de un servidor y las guarda en memoria (sustituyen a las que hubiera). `segundos` por
+    defecto es la duración normal (7 días; en Open OnDemand, lo que queda del job).
+
+    Returns:
+        "ok", o el motivo del fallo: "denied" (MinIO no las dio: usuario o contraseña que no valen para ese servidor),
+        "unreachable" (no se llega a él) o "error".
+    """
+    segundos = duracion_sts_segundos() if segundos is None else segundos
     try:
-        creds = get_credentials(irb["endpoint"], usuario, contrasena, segundos)
+        creds = get_credentials(endpoint, usuario, contrasena, segundos)
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
-        log.warning("credentials: server=%s unreachable: %s", servidor, type(e).__name__)
+        log.warning("credentials: profile=%s unreachable: %s", perfil, type(e).__name__)
         return "unreachable"
     except Exception:
-        log.exception("credentials: server=%s request failed", servidor)
+        log.exception("credentials: profile=%s request failed", perfil)
         return "error"
     if creds is None:
         return "denied"
     guardar_credenciales_minio(creds["AccessKeyId"], creds["SecretAccessKey"], creds["SessionToken"],
-                               irb["endpoint"], irb["profile"], irb.get("extra_rclone_config"))
+                               endpoint, perfil, extra_config)
     return "ok"
+
+
+def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, segundos: int) -> str:
+    irb = MINIO_SERVERS[servidor]["IRB"]
+    return renovar_perfil(irb["profile"], irb["endpoint"], usuario, contrasena, irb.get("extra_rclone_config"), segundos)
 
 
 def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,

@@ -67,6 +67,10 @@ STS_DURACION_DIAS = 7
 # Margen (en días) con el que se lanza una copia, un check o un montaje: un rclone en marcha no puede recibir credenciales
 # nuevas y muere cuando caducan las suyas, así que con menos margen se piden de nuevo (con la contraseña) antes de lanzar.
 STS_MARGEN_DIAS = 3
+# Margen (en días) para montar un servidor. Menor que el de las copias a propósito (decisión del 9-dic): renovar pide la
+# contraseña y montar es lo más frecuente. Un montaje lanzado con poco margen muere al caducar sus credenciales: la tarjeta
+# del servidor muestra cuándo y se puede remontar.
+STS_MARGEN_MONTAJE_DIAS = 1
 
 
 # Máquinas sin acceso a LDAP pero con acceso a MinIO (ej. IVIS).

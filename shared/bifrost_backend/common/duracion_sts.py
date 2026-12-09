@@ -31,6 +31,11 @@ def parsear_tiempo_squeue(texto: str) -> int | None:
     return ((dias * 24 + horas) * 60 + minutos) * 60 + segundos
 
 
+def en_un_job() -> bool:
+    """True dentro de un job de SLURM (Open OnDemand): allí las credenciales duran lo que el job y no se renuevan."""
+    return bool(os.environ.get("SLURM_JOB_ID"))
+
+
 def segundos_restantes_del_job() -> tuple[bool, int | None]:
     """(estamos_en_un_job, segundos que le quedan). Fuera de un job: (False, None). En un job cuyo tiempo no se puede
     leer: (True, None)."""

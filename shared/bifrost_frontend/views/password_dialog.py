@@ -26,9 +26,11 @@ def pedir_contrasena(
     no_ldap: bool,
     on_ok: Callable[[backend.Contrasena], None],
     on_cancel: Callable[[], None] | None = None,
+    accion_extra: tuple[str, Callable[[], None]] | None = None,
 ) -> None:
     """Pide la contraseña de `usuario`. Si es correcta (con LDAP se comprueba; sin LDAP no se puede), cierra el diálogo y
-    llama a `on_ok(Contrasena)`. Con Cancelar llama a `on_cancel`."""
+    llama a `on_ok(Contrasena)`. Con Cancelar llama a `on_cancel`. `accion_extra` añade un tercer botón (texto y
+    función) que cierra el diálogo y sigue sin contraseña."""
     pass_tf, pass_col = styled_field("Password", password=True)
     pass_tf.autofocus = True
     err = ErrorBanner(visible=False)
@@ -80,9 +82,17 @@ def pedir_contrasena(
         if on_cancel:
             on_cancel()
 
+    def extra(e=None) -> None:
+        pass_tf.value = ""
+        page.pop_dialog()
+        accion_extra[1]()
+
     pass_tf.on_submit = submit
     ok_btn.on_click = submit
     cancel_btn.on_click = cancel
+    botones = [cancel_btn, ok_btn]
+    if accion_extra:
+        botones.insert(1, btn_secondary(accion_extra[0], on_click=extra))
 
     open_dialog(
         page,
@@ -96,5 +106,5 @@ def pedir_contrasena(
             err,
             ft.Row([busy], alignment=ft.MainAxisAlignment.END),
         ],
-        actions=[cancel_btn, ok_btn],
+        actions=botones,
     )

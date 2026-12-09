@@ -276,3 +276,43 @@ def test_cliente_s3_sin_credenciales_es_un_error():
 
 def test_la_sesion_es_la_del_modulo_de_perfiles():
     assert auth.SESION is perfiles_rclone.SESION
+
+
+# ── margen para lanzar algo largo ───────────────────────────────────────────
+
+def test_el_margen_por_defecto_es_de_3_dias_y_el_del_montaje_de_1():
+    from bifrost_backend.common.constants import STS_MARGEN_DIAS, STS_MARGEN_MONTAJE_DIAS
+    assert (STS_MARGEN_DIAS, STS_MARGEN_MONTAJE_DIAS) == (3, 1)
+    _guardar(token=_token("natalia", timedelta(days=2)))
+    assert auth.hay_que_renovar_credenciales("minio", "natalia") is True                      # copia: 2 d < 3 d
+    assert auth.hay_que_renovar_credenciales("minio", "natalia", STS_MARGEN_MONTAJE_DIAS) is False   # montaje: 2 d > 1 d
+    _guardar(token=_token("natalia", timedelta(hours=20)))
+    assert auth.hay_que_renovar_credenciales("minio", "natalia", STS_MARGEN_MONTAJE_DIAS) is True
+
+
+def test_en_un_job_de_ood_no_se_renueva_por_margen(monkeypatch):
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    _guardar(token=_token("natalia", timedelta(hours=2)))               # el job dura 2 h: no hay margen de 3 días
+    assert auth.hay_que_renovar_credenciales("minio", "natalia") is False
+    assert auth.hay_que_renovar_credenciales("minio", "natalia", 1) is False
+    _guardar(token=_token("natalia", timedelta(seconds=-5)))            # pero si ya caducó, sí
+    assert auth.hay_que_renovar_credenciales("minio", "natalia") is True
+    _guardar(token=_token("otra-persona", timedelta(hours=2)))          # o es de otro usuario
+    assert auth.hay_que_renovar_credenciales("minio", "natalia") is True
+
+
+def test_renovar_perfil_guarda_las_credenciales_y_dice_el_motivo_si_falla(monkeypatch):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    pedidos = []
+    token = _token()
+    monkeypatch.setattr(auth, "get_credentials", lambda e, u, c, s: pedidos.append(s) or
+                        {"AccessKeyId": "A", "SecretAccessKey": "S", "SessionToken": token})
+    assert auth.renovar_perfil("minio", ENDPOINT, "natalia", "x", {"region": "eu-south-2"}) == "ok"
+    assert pedidos == [7 * 86400] and SESION.obtener("minio").opciones["region"] == "eu-south-2"
+    monkeypatch.setattr(auth, "get_credentials", lambda *a: None)
+    assert auth.renovar_perfil("minio", ENDPOINT, "natalia", "x") == "denied"
+    import requests
+    def sin_red(*a):
+        raise requests.exceptions.ConnectTimeout()
+    monkeypatch.setattr(auth, "get_credentials", sin_red)
+    assert auth.renovar_perfil("minio", ENDPOINT, "natalia", "x") == "unreachable"
