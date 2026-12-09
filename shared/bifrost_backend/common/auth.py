@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import jwt
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from ldap3 import Connection, SIMPLE, SUBTREE
@@ -12,9 +13,11 @@ from ldap3.core.exceptions import LDAPCommunicationError
 from ldap3.utils.conv import escape_filter_chars
 from xml.etree import ElementTree as etree
 
-from .constants import LDAP_BASE_DN, STS_RENEWAL_THRESHOLD_DAYS
+from .constants import LDAP_BASE_DN, MINIO_SERVERS, STS_MARGEN_DIAS
+from .duracion_sts import duracion_sts_segundos
 from .ldap_server import es_error_tls, ldap_server
 from .perfiles_rclone import SESION, PerfilRclone
+from .secreto import Contrasena, revelar
 
 log = logging.getLogger("bifrost.auth")
 
@@ -22,7 +25,7 @@ LDAP_TIMEOUT = 10  # segundos: conexión y respuesta
 _LOGGED_BODY = 300  # caracteres de una respuesta inesperada de MinIO que van al log técnico (en una línea)
 
 
-def get_credentials(endpoint: str, username: str, password: str, durationseconds: int = 86400) -> dict | None:
+def get_credentials(endpoint: str, username: str, password: str | Contrasena, durationseconds: int = 86400) -> dict | None:
     """
     Obtiene credenciales STS temporales desde MinIO vía LDAP.
 
@@ -32,7 +35,7 @@ def get_credentials(endpoint: str, username: str, password: str, durationseconds
     payload = {
         "Action": "AssumeRoleWithLDAPIdentity",
         "LDAPUsername": username,
-        "LDAPPassword": password,
+        "LDAPPassword": revelar(password),
         "DurationSeconds": durationseconds,
         "Version": "2011-06-15",
     }
@@ -155,7 +158,7 @@ def get_session_info(profile_name: str) -> SessionInfo | None:
     return SessionInfo(usuario=usuario, remaining=remaining)
 
 
-def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = STS_RENEWAL_THRESHOLD_DAYS) -> bool:
+def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = STS_MARGEN_DIAS) -> bool:
     """True si hay que pedir a MinIO credenciales nuevas para `perfil`: no hay token, es de otro usuario, no se puede
     leer o caduca en `umbral_dias` o menos. Deja la decisión en el log técnico."""
     info = get_session_info(perfil)
@@ -166,6 +169,45 @@ def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: int = S
     log.info("credentials: profile=%s token_user=%s login_user=%s expiry=%s → %s", perfil, info.usuario, usuario,
              info.remaining_text(), "renewal needed" if renew else "valid")
     return renew
+
+
+def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, segundos: int) -> str:
+    """Pide credenciales STS de un servidor y las guarda en memoria. Devuelve "ok" o el motivo del fallo:
+    "denied" (MinIO no las dio: usuario o contraseña que no valen para ese servidor), "unreachable" (no se llega a él)
+    o "error"."""
+    irb = MINIO_SERVERS[servidor]["IRB"]
+    try:
+        creds = get_credentials(irb["endpoint"], usuario, contrasena, segundos)
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        log.warning("credentials: server=%s unreachable: %s", servidor, type(e).__name__)
+        return "unreachable"
+    except Exception:
+        log.exception("credentials: server=%s request failed", servidor)
+        return "error"
+    if creds is None:
+        return "denied"
+    guardar_credenciales_minio(creds["AccessKeyId"], creds["SecretAccessKey"], creds["SessionToken"],
+                               irb["endpoint"], irb["profile"], irb.get("extra_rclone_config"))
+    return "ok"
+
+
+def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,
+                                  dias: float | None = None) -> dict[str, str]:
+    """Pide credenciales STS de **todos** los servidores MinIO con la misma contraseña (al entrar, para poder soltarla
+    enseguida). Un servidor que falla no impide los demás: queda sin credenciales y se le pedirán (con la contraseña) la
+    primera vez que se use.
+
+    Returns:
+        {servidor: "ok" | "denied" | "unreachable" | "error"}
+    """
+    segundos = duracion_sts_segundos() if dias is None else duracion_sts_segundos(dias)
+    servidores = list(MINIO_SERVERS)
+    with ThreadPoolExecutor(max_workers=len(servidores)) as pool:
+        resultados = list(pool.map(lambda s: _pedir_y_guardar(s, usuario, contrasena, segundos), servidores))
+    por_servidor = dict(zip(servidores, resultados))
+    log.info("credentials: requested for all servers (%d s): %s", segundos,
+             ", ".join(f"{s}={r}" for s, r in por_servidor.items()))
+    return por_servidor
 
 
 def validar_credenciales_ldap(credenciales_ldap: dict | None) -> tuple[bool, str | None]:
@@ -185,7 +227,7 @@ def validar_credenciales_ldap(credenciales_ldap: dict | None) -> tuple[bool, str
     if not credenciales_ldap:
         return False, "invalid"
     usuario  = credenciales_ldap["usuario"]
-    password = credenciales_ldap["password"]
+    password = revelar(credenciales_ldap["password"])
     server = ldap_server(LDAP_TIMEOUT)
     try:
         conn = Connection(server, auto_bind=True, receive_timeout=LDAP_TIMEOUT)

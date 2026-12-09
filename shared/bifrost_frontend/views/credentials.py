@@ -3,22 +3,33 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Callable
 
 import flet as ft
 from bifrost_backend import backend
-from bifrost_backend.common.constants import STS_AUTO_RENEWAL_DAYS
+from bifrost_backend.common.constants import STS_DURACION_DIAS
 
 from ..components import (
     btn_primary, btn_secondary, build_header, card, error_code_row, issue_reference, nav_bar, section_title, tip_box,
 )
+from .password_dialog import pedir_contrasena
 from ..theme import (
     C_ACCENT, C_BG, C_BORDER, C_ERROR, C_PRIMARY, C_SURFACE2, C_TEXT, C_TEXT_DIM,
     C_WARNING, FONT_MONO, MONO_FALLBACK, tint,
 )
 
 log = logging.getLogger("bifrost.auth")
+
+def _duracion_texto(segundos: int) -> str:
+    """"7 days", "1 day 2 h", "45 min": cuánto durarán las credenciales que se piden."""
+    dias, resto = divmod(segundos, 86400)
+    horas = resto // 3600
+    if dias:
+        return f"{dias} day{'s' if dias != 1 else ''}" + (f" {horas} h" if horas else "")
+    return f"{horas} h" if horas else f"{max(resto // 60, 1)} min"
+
 
 # Estado de la tarjeta de arriba → icono y color
 _STATES = {
@@ -46,13 +57,19 @@ def build_credentials_content(
 ) -> ft.Control:
     """Renueva las credenciales STS en un hilo, con el progreso en pantalla.
 
+    BIFROST no guarda la contraseña: `credenciales_ldap` trae el usuario y, solo si se acaba de escribir, la contraseña.
+    Sin ella, la pantalla la pide en un diálogo antes de renovar (y otra vez si MinIO la rechaza). Tras renovar, se suelta.
+
     Arriba, una tarjeta con el estado (renovando, error con qué hacer, renovadas); debajo, el log de la renovación.
     Si falla, deja reintentar ("Try again"), salvo cuando es la contraseña sin LDAP (`on_back`: volver al login).
     Con `on_cancel`, un botón (`cancel_label`) arriba a la izquierda sale de la pantalla en cualquier momento sin
     esperar al resultado.
     """
-    dias = duracion_dias or STS_AUTO_RENEWAL_DAYS
+    dias = duracion_dias or STS_DURACION_DIAS
+    segundos = backend.duracion_sts_segundos(dias)    # en Open OnDemand, lo que le queda al job
+    duracion = _duracion_texto(segundos)
     automatic = duracion_dias is None
+    contrasena = credenciales_ldap.get("password")    # None: se pide en el diálogo
     cancelled = False   # tras salir con on_cancel, el hilo que siga en marcha ya no toca la pantalla ni navega
 
     log_list = ft.ListView(
@@ -131,7 +148,35 @@ def build_credentials_content(
                     font_family=FONT_MONO, font_family_fallback=MONO_FALLBACK)
         )
         page.update()
-        backend.safe_thread(page, _run).start()
+        _iniciar()
+
+    def _iniciar() -> None:
+        """Renueva con la contraseña que haya o, si no hay, la pide antes."""
+        if contrasena is not None:
+            backend.safe_thread(page, _run).start()
+            return
+
+        def _con_contrasena(c) -> None:
+            nonlocal contrasena
+            contrasena = c
+            backend.safe_thread(page, _run).start()
+
+        def _sin_contrasena() -> None:
+            if cancelled:
+                return
+            if on_cancel is not None:
+                _cancel()                  # sale de la pantalla, como el botón de arriba
+                return
+            _fail("Password not entered", retry=True,
+                  hint="Type your password to renew the credentials, or go back.")
+
+        pedir_contrasena(
+            page, usuario=credenciales_ldap["usuario"], no_ldap=no_ldap,
+            title="Renew MinIO credentials",
+            message=f"Type your password to get new credentials for {perfil_rclone}. "
+                    "BIFROST does not keep it: it is used now and then discarded.",
+            on_ok=_con_contrasena, on_cancel=_sin_contrasena,
+        )
 
     def _cancel(e=None) -> None:
         nonlocal cancelled
@@ -153,6 +198,7 @@ def build_credentials_content(
                   hint="Something unexpected went wrong. Try again; if it keeps failing, contact ITS with this code.")
 
     def _do_renew():
+        nonlocal contrasena
         info = backend.get_session_info(perfil_rclone)
         if info is None:
             panel("⚠️  No credentials found for this profile.", C_WARNING)
@@ -163,7 +209,7 @@ def build_credentials_content(
         log.info("credentials: renewing profile=%s endpoint=%s days=%d current=%s", perfil_rclone, endpoint, dias,
                  info.remaining_text() if info else "none")
 
-        panel(f"\n🔄 Requesting new STS credentials ({dias} days)...", C_PRIMARY)
+        panel(f"\n🔄 Requesting new STS credentials ({duracion})...", C_PRIMARY)
         panel(f"   Profile  : {perfil_rclone}", C_TEXT_DIM)
         panel(f"   Endpoint : {endpoint}", C_TEXT_DIM)
         panel(f"   User     : {credenciales_ldap['usuario']}", C_TEXT_DIM)
@@ -172,8 +218,8 @@ def build_credentials_content(
             creds = backend.get_credentials(
                 endpoint,
                 credenciales_ldap["usuario"],
-                credenciales_ldap["password"],
-                dias * 86400,
+                contrasena,
+                segundos,
             )
         except Exception as exc:
             log.warning("credentials: request to MinIO failed: %s", exc)
@@ -192,9 +238,10 @@ def build_credentials_content(
             if on_back:
                 ref = issue_reference(backend.INVALID_CREDENTIALS, "credentials")
                 panel(f"\n❌ Wrong username or password. Please try again. (Error {ref})", C_ERROR)
-                # Reintentar con la misma contraseña no sirve: se vuelve al login a escribirla otra vez.
-                _fail("Wrong username or password", retry=False, ref=ref,
-                      hint="Go back to the login and type your username and password again.")
+                # Reintentar con la misma contraseña no sirve: "Try again" la vuelve a pedir.
+                contrasena = None
+                _fail("Wrong username or password", retry=True, ref=ref,
+                      hint="Try again and type your password again, or go back to the login.")
             else:
                 ref = issue_reference(backend.UNEXPECTED, "credentials")
                 panel(f"\n❌ Failed to obtain credentials. Check your password or contact ITS. (Error {ref})", C_ERROR)
@@ -203,6 +250,7 @@ def build_credentials_content(
                            "with this code.")
             return
 
+        contrasena = None                      # ya no hace falta: se suelta
         panel("\n✅ Credentials obtained successfully.", C_ACCENT)
         panel("   Keeping them in memory for this session...", C_TEXT_DIM)
 
@@ -260,7 +308,7 @@ def build_credentials_content(
                                                     title_text,
                                                     ft.Text(
                                                         ("Automatic renewal" if automatic else "Renewal")
-                                                        + f" for {dias} days",
+                                                        + f" for {duracion}",
                                                         size=12, color=C_TEXT_DIM,
                                                     ),
                                                 ],
@@ -293,5 +341,6 @@ def build_credentials_content(
         spacing=0,
     )
 
-    backend.safe_thread(page, _run).start()
+    # El diálogo de contraseña, ya con esta pantalla puesta (el contenido se devuelve antes de mostrarse)
+    threading.Timer(0.15, lambda: backend.ui_call(page, _iniciar)).start()
     return content

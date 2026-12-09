@@ -258,6 +258,7 @@ def main(page: ft.Page):
             log.info("web session: user changed from %s to %s, previous session discarded", last_user,
                      creds["usuario"])
             _ws_clear(last_user)
+            backend.olvidar_credenciales()      # las credenciales en memoria eran del otro usuario
         on_login_success(creds)
 
     def on_login_success_with_restore(creds: dict, session: dict) -> None:
@@ -278,17 +279,21 @@ def main(page: ft.Page):
 
         log.info("web session: restoring the session of %s: server=%s (%s)", usuario, session["servidor_minio"],
                  session["endpoint"])
-        state["credenciales_ldap"] = creds
         state["servidor_minio"]    = session["servidor_minio"]
         state["perfil_rclone"]     = session["perfil_rclone"]
         state["endpoint"]          = session["endpoint"]
 
-        # Jump straight to credentials-check → copy view
-        _go_credentials_or_copy()
+        # Credenciales de todos los servidores (con la contraseña recién escrita, que se suelta) y de ahí a la copia
+        _renovar_todo_y_seguir(creds, _go_credentials_or_copy)
 
     def on_login_success(creds: dict):
-        state["credenciales_ldap"] = creds
-        go_minio()
+        previo = (state["credenciales_ldap"] or {}).get("usuario")
+        if previo and previo != creds["usuario"]:
+            backend.olvidar_credenciales()      # las credenciales en memoria eran del usuario anterior
+        _renovar_todo_y_seguir(creds, go_minio)
+
+    def _renovar_todo_y_seguir(creds: dict, despues) -> None:
+        renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=despues)
 
     def go_minio():
         show_screen(build_minio_content(page, on_continue=on_minio_selected,
@@ -341,12 +346,26 @@ def main(page: ft.Page):
             usuario=state["credenciales_ldap"]["usuario"],
         ))
 
-    def _load_and_show_shares(skip_groups: bool = False) -> None:
-        """Carga grupos LDAP + credentials SMB + shares en background y muestra la vista."""
+    def _load_and_show_shares(skip_groups: bool = False, contrasena=None) -> None:
+        """Carga grupos LDAP + credentials SMB + shares en background y muestra la vista.
+
+        BIFROST no guarda la contraseña: se pide aquí (el proxy de NetApp y el montaje la necesitan) y se suelta al
+        terminar. Los perfiles SMB que se registran llevan la contraseña ofuscada, para que rclone monte y copie."""
         if state.get("_cifs_loading"):
             return
+        usuario = state["credenciales_ldap"]["usuario"]
+        if contrasena is None:
+            pedir_contrasena(
+                page, usuario=usuario, no_ldap=NO_LDAP,
+                title="NetApp shares",
+                message="Type your password to list and mount your NetApp shares. BIFROST does not keep it: "
+                        "it is used now and then discarded.",
+                on_ok=lambda c: _load_and_show_shares(skip_groups, c),
+                on_cancel=go_copy,
+            )
+            return
         state["_cifs_loading"] = True
-        creds_ldap = state["credenciales_ldap"]
+        creds_ldap = {"usuario": usuario, "password": contrasena}
 
         show_loading("Loading accessible shares...")
 
@@ -415,6 +434,7 @@ def main(page: ft.Page):
                     backend.ui_call(page, lambda: show_dialog(
                         page, "NetApp", "Could not prepare the credentials for the NetApp shares.", C_ERROR))
                     return
+                state["credenciales_smb"] = {"usuario": state["credenciales_smb"]["usuario"]}   # sin contraseña
                 state["shares_accesibles"]     = shares
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
 

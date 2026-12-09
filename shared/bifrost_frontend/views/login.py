@@ -66,6 +66,11 @@ def build_login_content(
         _set_busy(False)
         page.update()
 
+    def _entrar(creds: dict) -> None:
+        """Entrega las credenciales y vacía el campo: la pantalla no se queda con la contraseña."""
+        pass_tf.value = ""
+        on_success(creds)
+
     def do_login(e=None):
         user = (user_tf.value or "").strip()
         pwd  = pass_tf.value or ""
@@ -80,16 +85,16 @@ def build_login_content(
         page.update()
 
         def _auth():
-            creds = {"usuario": user, "password": pwd}
+            creds = {"usuario": user, "password": backend.Contrasena(pwd)}
             log.info("LOGIN attempt — user: %s", user)
             if no_ldap:
                 log.info("LOGIN bypass LDAP — user: %s", user)
-                backend.ui_call(page, lambda: on_success(creds))
+                backend.ui_call(page, lambda: _entrar(creds))
                 return
             ok, motivo = backend.validar_credenciales_ldap(creds)
             if ok:
                 log.info("LOGIN success — user: %s", user)
-                backend.ui_call(page, lambda: on_success(creds))
+                backend.ui_call(page, lambda: _entrar(creds))
             else:
                 log.info("LOGIN failed — user: %s — reason: %s", user, motivo)
                 msg, issue = _LDAP_ERRORS.get(motivo, ("Invalid credentials. Please try again.", INVALID_CREDENTIALS))

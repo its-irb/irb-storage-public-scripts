@@ -6,7 +6,7 @@ from typing import Callable
 
 import flet as ft
 from bifrost_backend import backend
-from bifrost_backend.common.constants import STS_RENEWAL_THRESHOLD_DAYS
+from bifrost_backend.common.constants import STS_MARGEN_DIAS
 from config import APP_INFO
 
 from .theme import (
@@ -109,7 +109,7 @@ def expiry_label(session) -> tuple[str, str]:
     if session.expired:
         return "Credentials expired", C_ERROR
     dias = session.remaining.days
-    color = C_ERROR if dias < 1 else C_WARNING if dias <= STS_RENEWAL_THRESHOLD_DAYS else C_ACCENT
+    color = C_ERROR if dias < 1 else C_WARNING if dias <= STS_MARGEN_DIAS else C_ACCENT
     return f"Credentials expire in {session.remaining_text()}", color
 
 
@@ -245,6 +245,27 @@ _DIALOG_ICONS = {
     C_ERROR:   ft.Icons.ERROR_OUTLINE,
     C_WARNING: ft.Icons.WARNING_AMBER_ROUNDED,
 }
+
+
+def build_loading_content(message: str = "Loading...") -> ft.Control:
+    """Pantalla con un indicador de progreso y un texto, centrados."""
+    return ft.Column(
+        [
+            ft.Container(expand=True),
+            ft.Column(
+                [
+                    ft.ProgressRing(color=C_PRIMARY, width=48, height=48, stroke_width=4),
+                    ft.Container(height=16),
+                    ft.Text(message, size=14, color=C_TEXT_DIM),
+                ],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=0,
+            ),
+            ft.Container(expand=True),
+        ],
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
 
 
 def open_dialog(page: ft.Page, *, title: str, color: str, icon, body: list[ft.Control], actions: list,

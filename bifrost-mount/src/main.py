@@ -88,8 +88,11 @@ def main(page: ft.Page):
                                         no_ldap=NO_LDAP))
 
     def on_login_success(creds: dict):
-        state["credenciales_ldap"] = creds
-        go_servers()
+        previo = (state["credenciales_ldap"] or {}).get("usuario")
+        if previo and previo != creds["usuario"]:
+            backend.olvidar_credenciales()      # las credenciales en memoria eran del usuario anterior
+        # Credenciales de todos los servidores con la contraseña recién escrita, que se suelta
+        renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=go_servers)
 
     def go_servers(mount: str | None = None):
         """La pantalla de servidores; con `mount`, monta ese servidor al cargar (al volver de renovar)."""

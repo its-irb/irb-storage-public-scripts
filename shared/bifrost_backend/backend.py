@@ -24,8 +24,18 @@ from .common.auth import (
     guardar_credenciales_minio,
     get_session_info,
     hay_que_renovar_credenciales,
+    renovar_credenciales_de_todos,
     validar_credenciales_ldap,
 )
+from .common.duracion_sts import duracion_sts_segundos
+from .common.secreto import Contrasena, revelar
+from .common.perfiles_rclone import SESION as _SESION
+
+
+def olvidar_credenciales() -> None:
+    """Descarta las credenciales y perfiles de rclone guardados en memoria (al entrar otro usuario)."""
+    _SESION.olvidar_todo()
+
 from .common.updates import (
     check_update_version,
     should_check_for_updates,

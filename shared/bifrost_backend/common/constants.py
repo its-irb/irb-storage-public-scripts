@@ -61,10 +61,12 @@ LDAP_CERT_NAME = "irbedir3"
 LDAP_BASE_DN = "o=irbbarcelona"
 
 
-# Umbral (en días) por debajo del cual se renuevan las credenciales STS automáticamente
-STS_RENEWAL_THRESHOLD_DAYS = 3
-# Duración (en días) de las credenciales STS renovadas automáticamente
-STS_AUTO_RENEWAL_DAYS = 7
+# Duración (en días) de las credenciales STS al pedirlas en el equipo del usuario. 7 es el máximo de MinIO. En Open
+# OnDemand dura lo que le queda al job (common/duracion_sts.py).
+STS_DURACION_DIAS = 7
+# Margen (en días) con el que se lanza una copia, un check o un montaje: un rclone en marcha no puede recibir credenciales
+# nuevas y muere cuando caducan las suyas, así que con menos margen se piden de nuevo (con la contraseña) antes de lanzar.
+STS_MARGEN_DIAS = 3
 
 
 # Máquinas sin acceso a LDAP pero con acceso a MinIO (ej. IVIS).

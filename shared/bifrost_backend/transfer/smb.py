@@ -13,6 +13,7 @@ from pathlib import Path
 from ..common.logs import rclone_log_path
 from ..common.perfiles_rclone import SESION, PerfilRclone, entorno_para
 from ..common.rclone import get_rclone_executable, obscurecer
+from ..common.secreto import revelar
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
 )
@@ -83,7 +84,7 @@ def obtener_shares_accesibles(
         respuesta = requests.post(
             PROXY_URL,
             headers={"Content-Type": "application/json"},
-            json={"username": username, "password": password},
+            json={"username": username, "password": revelar(password)},
             timeout=_PROXY_TIMEOUT,
         )
     except requests.exceptions.SSLError as e:           # antes que ConnectionError, de la que hereda
@@ -175,7 +176,7 @@ def registrar_perfiles_smb(shares: list[dict], credenciales_smb: dict) -> list[s
     nombres = []
     for host in dict.fromkeys(share["host"] for share in shares):   # sin repetir, en orden
         nombre = nombre_perfil_smb(usuario, host)
-        perfil = perfil_smb(nombre, host, usuario, password)
+        perfil = perfil_smb(nombre, host, usuario, revelar(password))
         SESION.guardar(perfil)
         log.info("netapp: SMB profile %s kept in memory", nombre)
         log.debug("netapp: rclone profile\n%s", perfil.vista())
