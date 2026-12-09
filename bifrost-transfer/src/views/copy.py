@@ -64,7 +64,6 @@ def _build_copy_content(
     on_login: Callable | None = None,
 ) -> ft.Control:
     num_cores = backend.obtener_num_cpus()
-    rclone_config_path = str(backend.obtener_ruta_rclone_conf())
 
     # ── Servidor, credenciales y acciones de arriba ───────────────────────
     def _renew(dias: int) -> None:
@@ -888,7 +887,6 @@ def _build_copy_content(
                 origen=origen,
                 destino_perfil=perfil_rclone,
                 destino_path=destino,
-                rclone_config_path=rclone_config_path,
                 metadatos_dict=metadatos,
                 flags_adicionales=flags,
                 log_fn=op_log,
@@ -931,7 +929,6 @@ def _build_copy_content(
                 origen=origen,
                 destino_perfil=perfil_rclone,
                 destino_path=destino,
-                rclone_config_path=rclone_config_path,
                 flags_adicionales=flags,
                 mounts_activos=mounts_activos,
                 log_fn=op_log,

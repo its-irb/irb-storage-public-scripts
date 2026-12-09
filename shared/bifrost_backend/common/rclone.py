@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import stat
 import subprocess
 import sys
-from functools import lru_cache
 from pathlib import Path
 from sys import platform as sys_platform
 
@@ -25,6 +23,7 @@ def _get_rclone_version() -> str:
     try:
         out = subprocess.check_output(
             [get_rclone_executable(), "--version"],
+            env=entorno_para(),
             encoding="utf-8",
             errors="replace",
             **_subprocess_kwargs(),
@@ -121,48 +120,10 @@ def obscurecer(password: str) -> str:
     """
     resultado = subprocess.run(
         [get_rclone_executable(), "obscure", "-"],
-        input=password.encode("utf-8"), capture_output=True, check=True, timeout=_OBSCURE_TIMEOUT,
+        input=password.encode("utf-8"), capture_output=True, check=True, timeout=_OBSCURE_TIMEOUT, env=entorno_para(),
         **_subprocess_kwargs(),
     )
     return resultado.stdout.decode("ascii").strip()
-
-
-@lru_cache(maxsize=1)
-def obtener_ruta_rclone_conf() -> Path:
-    """Ejecuta `rclone config file` y devuelve la ruta absoluta al rclone.conf activo."""
-    rclone = get_rclone_executable()
-    out = subprocess.check_output(
-        [rclone, "config", "file"],
-        text=True,
-        stderr=subprocess.STDOUT,
-        **_subprocess_kwargs(),
-    ).strip()
-
-    lines = [l.strip().strip('"').strip("'") for l in out.splitlines() if l.strip()]
-
-    for l in reversed(lines):
-        if l.lower().endswith(".conf"):
-            return Path(l).expanduser().resolve()
-
-    candidates = []
-    for l in lines:
-        if re.search(r"[A-Za-z]:\\", l):
-            candidates.append(l[l.find(re.search(r"[A-Za-z]:\\", l).group(0)):])
-        if "/" in l:
-            m = re.search(r"(/[^ \t\r\n]+)", l)
-            if m:
-                candidates.append(m.group(1))
-
-    for c in reversed(candidates):
-        c = c.strip().strip('"').strip("'")
-        p = Path(c)
-        if p.suffix.lower() != ".conf":
-            p = p / "rclone.conf"
-        return p.expanduser().resolve()
-
-    raise RuntimeError(
-        f"No pude extraer la ruta del config. Salida de `rclone config file`: {out!r}"
-    )
 
 
 def rclone_lsd(perfil: str, path: str = "", timeout: int = 15) -> list[str]:

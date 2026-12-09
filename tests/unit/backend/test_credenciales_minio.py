@@ -146,11 +146,11 @@ def test_entorno_para_solo_lleva_los_perfiles_pedidos():
 def test_entorno_para_ignora_rutas_locales_y_perfiles_que_no_estan():
     _guardar("minio")
     entorno = entorno_para("minio", nombre_de_remoto("/datos/x"), nombre_de_remoto("sftp-src-1:x"), base={})
-    assert set(entorno) == {v for v in entorno if v.startswith("RCLONE_CONFIG_MINIO_")}
+    assert set(entorno) == {v for v in entorno if v.startswith("RCLONE_CONFIG_MINIO_")} | {"RCLONE_CONFIG"}
 
 
 def test_entorno_para_sin_perfiles_deja_el_entorno_como_estaba():
-    assert entorno_para(base={"A": "1"}) == {"A": "1"}
+    assert {k: v for k, v in entorno_para(base={"A": "1"}).items() if k != "RCLONE_CONFIG"} == {"A": "1"}
 
 
 # ── cada llamada a rclone lleva el entorno ──────────────────────────────────
@@ -218,7 +218,7 @@ def test_lsjson_y_lsf_llevan_las_credenciales(ejecucion):
 
 def test_la_copia_lleva_las_credenciales_del_destino(ejecucion):
     _guardar()
-    copy_check.ejecutar_rclone_copy("/datos/origen", "minio", "bucket/destino", "/ruta/rclone.conf",
+    copy_check.ejecutar_rclone_copy("/datos/origen", "minio", "bucket/destino",
                                     {"owner": "x"}, [], lambda linea: None)
     assert ejecucion.comandos[-1][1] == "copy"
     assert _tiene_credenciales(ejecucion.entornos[-1])
@@ -226,7 +226,7 @@ def test_la_copia_lleva_las_credenciales_del_destino(ejecucion):
 
 def test_el_check_lleva_las_credenciales_del_destino(ejecucion):
     _guardar()
-    copy_check.ejecutar_rclone_check("/datos/origen", "minio", "bucket/destino", "/ruta/rclone.conf",
+    copy_check.ejecutar_rclone_check("/datos/origen", "minio", "bucket/destino",
                                      [], [], lambda linea: None)
     assert ejecucion.comandos[-1][1] == "check"
     assert _tiene_credenciales(ejecucion.entornos[-1])
@@ -235,7 +235,7 @@ def test_el_check_lleva_las_credenciales_del_destino(ejecucion):
 def test_las_credenciales_no_van_en_los_argumentos(ejecucion):
     # /proc/<pid>/cmdline lo puede leer cualquiera; el entorno solo el dueño
     _guardar()
-    copy_check.ejecutar_rclone_copy("/datos/origen", "minio", "bucket/destino", "/ruta/rclone.conf",
+    copy_check.ejecutar_rclone_copy("/datos/origen", "minio", "bucket/destino",
                                     {"owner": "x"}, [], lambda linea: None)
     rclone.rclone_lsd("minio")
     for comando in ejecucion.comandos:
@@ -245,13 +245,13 @@ def test_las_credenciales_no_van_en_los_argumentos(ejecucion):
 
 def test_es_directorio_rclone_lleva_las_credenciales_del_origen_remoto(ejecucion):
     _guardar()
-    copy_check.es_directorio_rclone("minio:bucket/carpeta", "/ruta/rclone.conf")
+    copy_check.es_directorio_rclone("minio:bucket/carpeta")
     assert _tiene_credenciales(ejecucion.entornos[-1])
 
 
 def test_un_origen_local_no_lleva_credenciales_de_minio(ejecucion):
     _guardar()
-    copy_check.es_directorio_rclone("/datos/carpeta", "/ruta/rclone.conf")
+    copy_check.es_directorio_rclone("/datos/carpeta")
     assert not _tiene_credenciales(ejecucion.entornos[-1])
 
 

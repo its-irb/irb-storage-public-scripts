@@ -8,6 +8,7 @@ from bifrost_backend.common.perfiles_rclone import (
     AlmacenPerfiles,
     PerfilRclone,
     entorno_rclone,
+    ruta_config_vacia,
     vista_diagnostico,
 )
 
@@ -173,8 +174,9 @@ def test_dos_perfiles_que_solo_se_distinguen_por_mayusculas_son_un_error():
         entorno_rclone([_s3("Minio"), _s3("minio")], {})
 
 
-def test_sin_perfiles_el_entorno_queda_igual():
-    assert entorno_rclone([], {"A": "1"}) == {"A": "1"}
+def test_sin_perfiles_el_entorno_solo_gana_la_config_vacia():
+    entorno = entorno_rclone([], {"A": "1"})
+    assert entorno == {"A": "1", "RCLONE_CONFIG": ruta_config_vacia()}
 
 
 # ── AlmacenPerfiles ─────────────────────────────────────────────────────────
@@ -232,3 +234,30 @@ def test_la_vista_del_almacen_no_incluye_secretos():
     almacen = AlmacenPerfiles()
     almacen.guardar(_s3())
     assert SECRETO not in almacen.vista() and "[minio]" in almacen.vista()
+
+
+# ── rclone no lee ni escribe el rclone.conf del usuario ─────────────────────
+
+def test_el_entorno_apunta_rclone_a_un_fichero_vacio_propio(tmp_path):
+    import os
+    entorno = entorno_rclone([_s3()], {"PATH": "/bin"})
+    ruta = entorno["RCLONE_CONFIG"]
+    assert ruta == ruta_config_vacia()
+    assert os.path.getsize(ruta) == 0
+    assert not str(ruta).startswith(os.path.expanduser("~/.config"))
+
+
+def test_la_config_del_usuario_heredada_se_sustituye():
+    entorno = entorno_rclone([_s3()], {"RCLONE_CONFIG": "/home/x/.config/rclone/rclone.conf", "rclone_config": "y"})
+    assert entorno["RCLONE_CONFIG"] == ruta_config_vacia()
+    assert "rclone_config" not in entorno
+
+
+def test_la_ruta_es_siempre_la_misma_durante_la_ejecucion():
+    assert ruta_config_vacia() == ruta_config_vacia()
+
+
+def test_el_almacen_tambien_lleva_la_config_vacia():
+    almacen = AlmacenPerfiles()
+    almacen.guardar(_s3())
+    assert almacen.entorno(base={})["RCLONE_CONFIG"] == ruta_config_vacia()

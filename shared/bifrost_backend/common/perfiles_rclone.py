@@ -13,11 +13,15 @@ Las opciones se separan en dos grupos para poder enseñar la configuración sin 
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
+import tempfile
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import MappingProxyType
 
 # Opciones de rclone que son secretas, con el nombre que tienen en rclone.conf. Cualquier otra es visible.
@@ -27,6 +31,27 @@ _PREFIJO = "RCLONE_CONFIG_"
 _OCULTO = "***"
 _VACIO = "(vacío)"
 _NOMBRE_PROHIBIDO = frozenset("=\0:/")   # '=' y NUL no caben en el nombre de una variable; ':' y '/' rompen `perfil:ruta`
+
+
+_config_vacia: Path | None = None
+_cerrojo_config = threading.Lock()
+
+
+def ruta_config_vacia() -> str:
+    """Ruta de un `rclone.conf` vacío y propio de esta ejecución de BIFROST (en una carpeta temporal privada).
+
+    Con `RCLONE_CONFIG` apuntando aquí, rclone no lee ni escribe el `rclone.conf` del usuario: BIFROST no depende de él
+    y no lo modifica (rclone añade a veces secciones con lo que detecta de un servidor, p. ej. `shell_type` en SFTP; así
+    van a este fichero, que se borra al salir). El fichero del usuario no se toca ni se borra.
+    """
+    global _config_vacia
+    with _cerrojo_config:
+        if _config_vacia is None or not _config_vacia.exists():
+            carpeta = Path(tempfile.mkdtemp(prefix="bifrost-rclone-"))   # permisos 0700 solo para el dueño
+            atexit.register(shutil.rmtree, carpeta, ignore_errors=True)
+            _config_vacia = carpeta / "rclone.conf"
+            _config_vacia.touch()
+        return str(_config_vacia)
 
 
 def _congelar(valores: Mapping[str, object]) -> Mapping[str, str]:
@@ -104,6 +129,9 @@ def entorno_rclone(perfiles: Iterable[PerfilRclone], base: Mapping[str, str] | N
     prioridad a la variable sobre el fichero, pero una clave que no definamos aquí se completaría con una heredada de
     la terminal del usuario. Así el perfil es exactamente el que se ve en `vista()`.
 
+    Además fija `RCLONE_CONFIG` a un fichero vacío propio (`ruta_config_vacia`): rclone no lee el `rclone.conf` del usuario
+    y los perfiles son solo los que se pasan aquí.
+
     Raises:
         ValueError: dos perfiles se llaman igual salvo por las mayúsculas (rclone los confundiría).
     """
@@ -115,8 +143,9 @@ def entorno_rclone(perfiles: Iterable[PerfilRclone], base: Mapping[str, str] | N
         if previo != perfil.nombre:
             raise ValueError(f"los perfiles {previo!r} y {perfil.nombre!r} dan las mismas variables en rclone")
     prefijos = tuple(perfil.prefijo_variables() for perfil in perfiles)
-    for variable in [v for v in entorno if v.upper().startswith(prefijos)]:   # Windows no distingue mayúsculas
-        del entorno[variable]
+    for variable in [v for v in entorno if v.upper().startswith(prefijos) or v.upper() == "RCLONE_CONFIG"]:
+        del entorno[variable]       # (Windows no distingue mayúsculas)
+    entorno["RCLONE_CONFIG"] = ruta_config_vacia()
     for perfil in perfiles:
         entorno.update(perfil.variables())
     return entorno
@@ -165,7 +194,7 @@ class AlmacenPerfiles:
         """El entorno de rclone con los perfiles `nombres` (todos si es None).
 
         Un nombre que no está en el almacén es un error (KeyError): mejor que lanzar rclone sin sus credenciales. Con
-        `estricto=False` se ignora (para los perfiles que aún viven en `rclone.conf`).
+        `estricto=False` se ignora (p. ej. una ruta cuyo perfil no existe: rclone dará su propio error).
         """
         with self._cerrojo:
             if nombres is None:
@@ -199,7 +228,7 @@ def entorno_para(*perfiles: str | None, base: Mapping[str, str] | None = None) -
     """Entorno para un proceso rclone que usa esos perfiles (None se ignora: una ruta local no tiene perfil).
 
     Solo lleva los perfiles que necesita ese proceso, no todos los de la sesión: un `rclone mount` de larga duración no
-    tiene por qué tener las credenciales de otros servidores. Un perfil que no está en la sesión no se añade: rclone lo
-    buscará en `rclone.conf` (los de NetApp y SFTP, hasta que también pasen a memoria).
+    tiene por qué tener las credenciales de otros servidores. Un perfil que no está en la sesión no se añade: rclone dirá
+    que ese remoto no existe, porque ya no lee el `rclone.conf` del usuario.
     """
     return SESION.entorno([p for p in perfiles if p], base, estricto=False)

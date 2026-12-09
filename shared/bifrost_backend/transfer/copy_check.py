@@ -150,7 +150,6 @@ def ejecutar_rclone_copy(
     origen: str,
     destino_perfil: str,
     destino_path: str,
-    rclone_config_path: str,
     metadatos_dict: dict,
     flags_adicionales: list[str],
     log_fn,
@@ -176,7 +175,6 @@ def ejecutar_rclone_copy(
             get_rclone_executable(), "copy",
             origen,
             f"{destino_perfil}:/{destino_path}",
-            "--config", rclone_config_path,
             "--checksum",
             "--check-first",
             "--copy-links",
@@ -200,7 +198,6 @@ def ejecutar_rclone_check(
     origen: str,
     destino_perfil: str,
     destino_path: str,
-    rclone_config_path: str,
     flags_adicionales: list[str],
     mounts_activos: list,
     log_fn,
@@ -217,13 +214,12 @@ def ejecutar_rclone_check(
     rc = None
     tmp_dir, reports = None, None
     try:
-        origen_ajustado, fichero = preparar_origen_para_check(origen, mounts_activos, rclone_config_path)
+        origen_ajustado, fichero = preparar_origen_para_check(origen, mounts_activos)
         tmp_dir, reports = _ficheros_de_informe("check", ("missing", "differ", "error"))
         comando = [
             get_rclone_executable(), "check",
             origen_ajustado,
             f"{destino_perfil}:/{destino_path}",
-            "--config", rclone_config_path,
             "--one-way",
             "--copy-links",
             *([] if fichero else _EXCLUDES),
@@ -265,12 +261,12 @@ def _terminar(operacion, summary: RunSummary, rc, log_fn, on_finish, expose_proc
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def es_directorio_rclone(ruta_rclone: str, config_path: str) -> bool:
+def es_directorio_rclone(ruta_rclone: str) -> bool:
     """Devuelve True si la ruta rclone apunta a un directorio."""
     rclone = get_rclone_executable()
     try:
         resultado = subprocess.run(
-            [rclone, "lsjson", ruta_rclone, "--config", config_path],
+            [rclone, "lsjson", ruta_rclone],
             env=entorno_para(nombre_de_remoto(ruta_rclone)),
             capture_output=True,
             check=True,
@@ -315,13 +311,12 @@ def traducir_a_ruta_local_montada(
 def preparar_origen_para_check(
     origen: str,
     mounts_activos: list,
-    rclone_config_path: str,
 ) -> tuple[str, str | None]:
     """Analiza el origen y lo normaliza para rclone check."""
     if ":" in origen and not origen.startswith("/"):
         remote, ruta_local = origen.split(":", 1)
         ruta_local = ruta_local.lstrip("/")
-        if es_directorio_rclone(origen, rclone_config_path):
+        if es_directorio_rclone(origen):
             carpeta = traducir_a_ruta_local_montada(origen, mounts_activos)
             return carpeta, None
         else:
