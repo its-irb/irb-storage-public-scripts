@@ -8,12 +8,15 @@ import os
 import platform
 import requests
 import subprocess
+import time
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
 from ..common.perfiles_rclone import SESION, PerfilRclone, entorno_para
 from ..common.rclone import get_rclone_executable, obscurecer
 from ..common.secreto import revelar
+from ..mount.mount_points import force_unmount, wait_unmounted
+from ..mount.processes import pids_serving, stop_pid
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
 )
@@ -230,8 +233,27 @@ def montar_share_rclone(
     })
 
 
-def desmontar_todos_los_shares(usuario_actual: str) -> None:
-    """Desmonta todos los shares SMB del usuario, con una línea por share en el log técnico (al cerrar la app)."""
+def _desmontar_share(subdir: Path) -> bool:
+    """Desmonta un share y devuelve True si ya no está montado.
+
+    Un montaje FUSE de un usuario normal no se desmonta con `umount` (hace falta ser root): se para el `rclone mount`
+    que lo sirve (rclone desmonta al terminar) y, si sigue montado (carpeta en uso, o no se encontró el proceso), se
+    fuerza con `fusermount -u -z`. Es lo mismo que hace el desmontaje de los servidores MinIO."""
+    inicio = time.monotonic()
+    pids = pids_serving(str(subdir))
+    log.info("unmount %s: rclone PIDs %s", subdir, pids or "not found")
+    for pid in pids:
+        stop_pid(pid)
+    if not wait_unmounted(subdir, seconds=5.0 if pids else 0):
+        log.info("unmount %s: still mounted after %.1f s, forcing", subdir, time.monotonic() - inicio)
+        force_unmount(subdir)
+    return wait_unmounted(subdir)
+
+
+def desmontar_todos_los_shares(usuario_actual: str) -> list[str]:
+    """Desmonta todos los shares SMB del usuario, con una línea por share en el log técnico (al cerrar la app o al volver
+    al login). Devuelve las carpetas que siguen montadas (vacía si todo se desmontó)."""
+    quedan: list[str] = []
     sistema = platform.system()
     if sistema == "Windows":
         try:
@@ -246,19 +268,19 @@ def desmontar_todos_los_shares(usuario_actual: str) -> None:
     else:
         base_dir = Path.home() / "netapp-mount" / usuario_actual
         if not base_dir.exists():
-            return
+            return quedan
         for subdir in base_dir.iterdir():
             if not subdir.is_dir():
                 continue
             if is_mounted(subdir):
-                result = subprocess.run(["umount", "-f", str(subdir)], capture_output=True, text=True)
-                if is_mounted(subdir):
-                    detail = result.stderr.strip() or f"rc={result.returncode}"
-                    log.warning("unmount %s: still mounted (%s)", subdir, detail)
-                else:
+                if _desmontar_share(subdir):
                     log.info("unmount %s: done", subdir)
+                else:
+                    log.warning("unmount %s: still mounted", subdir)
+                    quedan.append(str(subdir))
             # La carpeta lleva el nombre del share (generar_punto_montaje), como su log temporal de rclone
             drain_rclone_log(rclone_log_path("netapp", subdir.name), f"mount {subdir}")
+    return quedan
 
 
 def montar_shares_seleccionados(
