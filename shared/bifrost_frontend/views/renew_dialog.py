@@ -3,10 +3,12 @@ durante 1-7 días (el máximo de MinIO)."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Callable
 
 import flet as ft
 
+from bifrost_backend import backend
 from bifrost_backend.common.constants import STS_DURACION_DIAS
 from ..components import ErrorBanner, btn_primary, btn_secondary, open_dialog
 from ..theme import C_BORDER, C_PRIMARY, C_SURFACE2, C_TEXT, C_TEXT_DIM
@@ -30,8 +32,17 @@ def show_renew_dialog(page: ft.Page, *, perfil: str, usuario: str, on_renew: Cal
     )
     err = ErrorBanner(visible=False)
     days_tf.on_submit = lambda e: do_renew()
+    en_job = backend.en_un_job()
+    if en_job:
+        _, restante = backend.segundos_restantes_del_job()
+        hasta = (f"about {backend.tiempo_texto(timedelta(seconds=restante))}" if restante
+                 else "the time your job has left")
 
     def do_renew(ev=None):
+        if en_job:             # allí no se elige: duran lo que el job (la pantalla de renovación lo limita)
+            page.pop_dialog()
+            on_renew(STS_DURACION_DIAS)
+            return
         try:
             dias_int = int(days_tf.value or "0")
             if dias_int < 1 or dias_int > 7:
@@ -56,7 +67,10 @@ def show_renew_dialog(page: ft.Page, *, perfil: str, usuario: str, on_renew: Cal
         subtitle=f"Profile {perfil}  ·  user {usuario}",
         color=C_PRIMARY,
         icon=ft.Icons.AUTORENEW,
-        body=[
+        body=([ft.Text(f"In this session the credentials last as long as your job: {hasta}.", size=13, color=C_TEXT),
+               ft.Text("They cannot last longer, so there is nothing to choose. Renewing gets a fresh set for the "
+                       "rest of the job.", color=C_TEXT_DIM, size=11)]
+              if en_job else [
             ft.Row(
                 [
                     ft.Text("Renew for:", size=13, color=C_TEXT),
@@ -68,7 +82,7 @@ def show_renew_dialog(page: ft.Page, *, perfil: str, usuario: str, on_renew: Cal
             ),
             ft.Text("Between 1 and 7 days (the maximum MinIO allows).", color=C_TEXT_DIM, size=11),
             err,
-        ],
+        ]),
         actions=[
             btn_secondary("Cancel", on_click=cancel),
             btn_primary("Renew", icon=ft.Icons.AUTORENEW, on_click=do_renew),

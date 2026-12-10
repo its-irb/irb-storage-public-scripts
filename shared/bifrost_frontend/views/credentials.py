@@ -33,6 +33,7 @@ def _duracion_texto(segundos: int) -> str:
 
 # Estado de la tarjeta de arriba → icono y color
 _STATES = {
+    "waiting": (ft.Icons.LOCK_OUTLINE, C_PRIMARY),
     "running": (ft.Icons.AUTORENEW, C_PRIMARY),
     "error":   (ft.Icons.ERROR_OUTLINE, C_ERROR),
     "done":    (ft.Icons.CHECK_CIRCLE_OUTLINE, C_ACCENT),
@@ -116,7 +117,10 @@ def build_credentials_content(
         hint_box.controls  = ([tip_box(hint)] if hint else []) + ([error_code_row(page, ref)] if ref else [])
         hint_box.visible   = bool(hint or ref)
 
-    _set_state("running", "Renewing MinIO credentials", "Requesting new credentials from MinIO…")
+    if contrasena is None:
+        _set_state("waiting", "Renew MinIO credentials", "Waiting for your password…")
+    else:
+        _set_state("running", "Renewing MinIO credentials", "Requesting new credentials from MinIO…")
 
     def panel(msg: str, color: str = C_TEXT):
         """Una línea del panel RENEWAL LOG (no va al log técnico: allí van líneas de resumen)."""
@@ -155,10 +159,14 @@ def build_credentials_content(
         if contrasena is not None:
             backend.safe_thread(page, _run).start()
             return
+        _set_state("waiting", "Renew MinIO credentials", "Waiting for your password…")
+        page.update()
 
         def _con_contrasena(c) -> None:
             nonlocal contrasena
             contrasena = c
+            _set_state("running", "Renewing MinIO credentials", "Requesting new credentials from MinIO…")
+            page.update()
             backend.safe_thread(page, _run).start()
 
         def _sin_contrasena() -> None:
