@@ -96,7 +96,7 @@ def _build_copy_content(
 
     tags_btn  = btn_secondary("Tags", icon=ft.Icons.LABEL_OUTLINE, on_click=lambda e: on_tags()) if on_tags else None
     cifs_btn = (
-        btn_secondary("Mount NetApp", icon=ft.Icons.FOLDER_SHARED_OUTLINED, on_click=lambda e: on_cifs())
+        btn_secondary("NetApp", icon=ft.Icons.FOLDER_SHARED_OUTLINED, on_click=lambda e: on_cifs())
         if IS_WEB and on_cifs is not None
         else None
     )

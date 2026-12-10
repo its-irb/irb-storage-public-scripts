@@ -318,7 +318,7 @@ def _build_shares_content(
         border=ft.Border.all(1, C_BORDER),
         border_radius=10,
         padding=16,
-        height=min(400, max(120, len(rows) * 48)),
+        height=min(400, max(120, len(rows) * 49 + 34)),   # filas + el relleno de 16 px de arriba y de abajo
     )
 
     content = ft.Column(

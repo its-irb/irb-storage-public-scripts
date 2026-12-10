@@ -158,6 +158,7 @@ def main(page: ft.Page):
         "usar_privilegios":      False,
         "credenciales_admin":    None,
         "credenciales_smb":      None,
+        "netapp_error":          None,       # por qué no se pudo preparar NetApp al entrar (motivo de ProxyError)
         "shares_accesibles":     [],
         "mounts_activos":        [],
         "servidor_minio":        None,
@@ -293,7 +294,36 @@ def main(page: ft.Page):
         _renovar_todo_y_seguir(creds, go_minio)
 
     def _renovar_todo_y_seguir(creds: dict, despues) -> None:
-        renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=despues)
+        # En web (OOD) también se prepara NetApp con la contraseña recién escrita: así el botón "NetApp" abre sin pedirla
+        renovar_todo_y_seguir(
+            page, state, creds, show_screen=show_screen, despues=despues,
+            en_paralelo=_precargar_netapp if IS_WEB else None,
+            mensaje="Getting your credentials and NetApp shares..." if IS_WEB else "Getting your MinIO credentials...")
+
+    def _precargar_netapp(usuario: str, contrasena) -> None:
+        """Al entrar: la lista de shares que le corresponden y sus perfiles SMB, para que el botón "NetApp" abra la lista
+        y monte sin volver a pedir la contraseña. Va a la vez que las credenciales de MinIO. Un fallo no impide entrar:
+        `netapp_error` guarda el motivo y el botón lo enseña con "Retry" (que sí pedirá la contraseña). Los shares se
+        siguen montando uno a uno, cuando el usuario lo pide."""
+        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], grupos_ldap=[])
+        try:
+            creds_ldap = {"usuario": usuario, "password": contrasena}
+            grupos = backend.get_ldap_groups(usuario)
+            smb = backend.construir_credenciales_smb(creds_ldap, False, None)
+            shares = backend.obtener_shares_accesibles(grupos, usuario, contrasena, smb["usuario"],
+                                                       backend.EXCEPCION_FILERS, False)
+            backend.registrar_perfiles_smb(shares, smb)
+        except backend.ProxyError as ex:
+            log.warning("netapp shares: could not be prepared at login (%s)", ex.motivo)
+            state["netapp_error"] = ex.motivo
+            return
+        except Exception:
+            log.exception("netapp: could not be prepared at login")
+            state["netapp_error"] = "server"
+            return
+        state.update(grupos_ldap=grupos, shares_accesibles=shares, credenciales_smb={"usuario": smb["usuario"]})
+        _SMB_USERS.add(smb["usuario"])         # para desmontar al cerrar
+        log.info("netapp: %d share(s) ready at login", len(shares))
 
     def _volver_al_login() -> None:
         """"Back to login" cierra la sesión: se descartan las credenciales en memoria y, si hay shares de NetApp
@@ -311,6 +341,7 @@ def main(page: ft.Page):
         def _salir() -> None:
             state["mounts_activos"].clear()
             state["credenciales_smb"] = None
+            state["netapp_error"] = None
             state["shares_accesibles"] = []
             state["usar_privilegios"] = False
             state["credenciales_admin"] = None
@@ -415,6 +446,7 @@ def main(page: ft.Page):
                         "it is used now and then discarded.",
                 on_ok=lambda c: _load_and_show_shares(skip_groups, c),
                 on_cancel=go_copy,
+                boton="List shares",
             )
             return
         state["_cifs_loading"] = True
@@ -488,6 +520,7 @@ def main(page: ft.Page):
                         page, "NetApp", "Could not prepare the credentials for the NetApp shares.", C_ERROR))
                     return
                 state["credenciales_smb"] = {"usuario": state["credenciales_smb"]["usuario"]}   # sin contraseña
+                state["netapp_error"]          = None
                 state["shares_accesibles"]     = shares
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
 
@@ -509,7 +542,9 @@ def main(page: ft.Page):
 
 
     def go_cifs() -> None:
-        """Navega a la vista de CIFS shares. Carga lazy en el primer acceso."""
+        """Navega a la vista de NetApp. Lo normal es que ya esté preparado (se hizo al entrar, con la contraseña recién
+        escrita) y abra al instante. Si al entrar no se pudo (el proxy no respondió), enseña el motivo con "Retry", que
+        sí pide la contraseña."""
         if state["credenciales_smb"] is not None and not state.get("_cifs_loading"):
             show_screen(_build_shares_content(
                 page,
@@ -519,6 +554,19 @@ def main(page: ft.Page):
                 grupos_ldap=state["grupos_ldap"],
                 on_back=go_copy,
                 on_admin_activated=on_admin_activated,
+            ))
+            return
+        if state.get("netapp_error") and not state.get("_cifs_loading"):
+            show_screen(_build_shares_content(
+                page,
+                shares=[],
+                usuario_actual=state["credenciales_ldap"]["usuario"],
+                mounts_activos=state["mounts_activos"],
+                grupos_ldap=state["grupos_ldap"],
+                on_back=go_copy,
+                on_admin_activated=on_admin_activated,
+                error=state["netapp_error"],
+                on_retry=lambda: _load_and_show_shares(False),
             ))
             return
         _load_and_show_shares(skip_groups=False)
