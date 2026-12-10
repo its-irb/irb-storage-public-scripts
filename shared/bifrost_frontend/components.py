@@ -247,6 +247,34 @@ _DIALOG_ICONS = {
 }
 
 
+def aviso_con_accion(titulo: str, texto: str, boton: str, on_click, *, color: str = C_WARNING,
+                     icono=ft.Icons.WARNING_AMBER_ROUNDED, icono_boton=ft.Icons.AUTORENEW,
+                     visible: bool = True) -> ft.Container:
+    """Un problema que el usuario puede arreglar ahí mismo: qué ha pasado (`titulo`), cómo seguir (`texto`) y el botón
+    que lo hace. Mismo recuadro tintado que `ErrorBanner`, en ámbar porque no es un fallo sin remedio. Se cambia
+    `visible` para mostrarlo u ocultarlo."""
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Icon(icono, size=20, color=color),
+                ft.Column(
+                    [ft.Text(titulo, size=13, weight=ft.FontWeight.W_600, color=C_TEXT),
+                     ft.Text(texto, size=12, color=C_TEXT_DIM)],
+                    spacing=2, tight=True, expand=True,
+                ),
+                btn_primary(boton, icon=icono_boton, on_click=on_click),
+            ],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=tint(color, 0.10),
+        border=ft.Border.all(1, tint(color, 0.35)),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+        visible=visible,
+    )
+
+
 def build_loading_content(message: str = "Loading...") -> ft.Control:
     """Pantalla con un indicador de progreso y un texto, centrados."""
     return ft.Column(

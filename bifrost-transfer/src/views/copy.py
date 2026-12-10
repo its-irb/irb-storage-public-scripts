@@ -6,7 +6,7 @@ import logging
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import flet as ft
@@ -252,6 +252,9 @@ def _build_copy_content(
     progress_rows = [(_line(expand=True), _line(width=56, text_align=ft.TextAlign.RIGHT),
                       _line(width=160, text_align=ft.TextAlign.RIGHT)) for _ in range(backend.MAX_CURRENT)]
     progress_more = _line()
+    # Aviso "las credenciales caducaron" con su botón; se rellena al terminar una operación cortada por eso
+    resume_slot = ft.Container(visible=False)
+    _reanudar_con: dict = {"fn": None, "operacion": "copy"}
     progress_block = ft.Container(
         content=ft.Column(
             [
@@ -292,6 +295,21 @@ def _build_copy_content(
         except RuntimeError:   # Flet ya destruyó la sesión: esta página no volverá
             return False
 
+    def _avisar_si_caduca() -> None:
+        """Una sola vez, cuando a las credenciales de la operación en marcha les quedan menos de 30 minutos: un rclone
+        en marcha no las puede renovar y se parará al caducar. Lo dice en el panel, que es lo que el usuario mira."""
+        caduca = _active_proceso.get("caduca")
+        if not caduca or _active_proceso.get("aviso_caducidad"):
+            return
+        restante = caduca - datetime.now(timezone.utc)
+        if restante > timedelta(minutes=30):
+            return
+        _active_proceso["aviso_caducidad"] = True
+        escribir, operacion = _active_proceso.get("op_log"), _active_proceso.get("operacion", "copy")
+        if escribir:
+            escribir(f"\n⚠️ The credentials of this {operacion} expire in {backend.tiempo_texto(restante)}. If it is "
+                     "still running then, it will stop. BIFROST will offer to renew them and resume.\n")
+
     def _start_progress_ticker() -> None:
         """Actualiza el bloque de progreso y los botones una vez por segundo mientras la operación esté en marcha.
 
@@ -311,6 +329,7 @@ def _build_copy_content(
                     if _active_proceso.get("status") != "running":
                         ended = True
                         break
+                    _avisar_si_caduca()
                     try:
                         summary = _active_proceso.get("summary")
                         snap = summary.progress_snapshot() if summary else {
@@ -468,6 +487,8 @@ def _build_copy_content(
         Solo desde el hilo de la UI, o con la página desconectada.
         """
         cancel_btn.visible  = running and not _active_proceso.get("cancelled")
+        if running:
+            resume_slot.visible = False          # otra operación en marcha: el aviso de la anterior sobra
         copy_btn.disabled   = running
         check_btn.disabled  = running
         if not running:
@@ -836,6 +857,13 @@ def _build_copy_content(
             logger.exception("%s report could not be saved", op["kind"])
             _dispatch_log(f"\n⚠️ Could not save the report: {ex}\n")
 
+    def _recordar_caducidad(op: dict, op_log: Callable[[str], None], relanzar: Callable[[], None]) -> None:
+        """Apunta con qué credenciales se lanza la operación y cómo repetirla: un rclone en marcha se queda con las
+        suyas aunque luego se renueven, y si se corta por eso hay que poder reanudarla con los mismos datos."""
+        caduca = backend.caducidad_de_credenciales(perfil_rclone)
+        op["caduca"], op["relanzar"] = caduca, relanzar
+        _active_proceso.update(caduca=caduca, aviso_caducidad=False, op_log=op_log, operacion=op["kind"])
+
     def _flags_or_warn(flags: list[str]) -> bool:
         """False (y aviso) si el campo de opciones avanzadas tiene opciones que no se pueden usar."""
         bad = backend.flags_no_permitidos(flags)
@@ -845,11 +873,47 @@ def _build_copy_content(
                         "\nRemove them from “Additional rclone flags (advanced)” and try again.", C_ERROR)
         return not bad
 
+    def _caducaron(op: dict, summary) -> bool:
+        """La operación se cortó porque caducaron sus credenciales: rclone lo dijo (ExpiredToken, InvalidAccessKeyId…) o
+        falló después de la hora de caducidad con la que se lanzó."""
+        issue = summary.error_issue()
+        if issue is not None and issue.code == "CREDENTIALS_EXPIRED":
+            return True
+        caduca = op.get("caduca")
+        return (summary.outcome in ("failed", "partial") and caduca is not None
+                and datetime.now(timezone.utc) >= caduca)
+
+    def _reanudar() -> None:
+        if _reanudar_con["fn"] is None:
+            return
+        asegurar_margen(page, perfil=perfil_rclone, endpoint=endpoint, extra_config=extra_config,
+                        usuario=credenciales_ldap["usuario"], no_ldap=NO_LDAP, operacion=_reanudar_con["operacion"],
+                        continuar=_reanudar_con["fn"], on_renovado=_refresh_expiry, forzar=True)
+
+    def _mostrar_reanudar(op: dict) -> None:
+        operacion = op["kind"]
+        _reanudar_con.update(fn=op.get("relanzar"), operacion=operacion)
+
+        def _apply() -> None:
+            resume_slot.content = aviso_con_accion(
+                f"The credentials expired during the {operacion}",
+                "Renew them to start it again. What was already copied stays in MinIO."
+                if operacion == "copy" else "Renew them to run the check again.",
+                "Renew and resume", lambda e: _reanudar())
+            resume_slot.visible = True
+            page.update()
+        backend.ui_call(page, _apply)
+
     def _on_operation_finish(op: dict, summary) -> None:
         _active_proceso["status"] = summary.outcome
         _active_proceso["summary"] = None          # el progreso ya no se lee; no retener la lista de ficheros
+        _active_proceso["caduca"] = None
         _set_running(False)
         _write_report(op, summary)
+        if _caducaron(op, summary) and op.get("relanzar"):
+            logger.info("%s: the credentials expired during the run (started with expiry=%s)", op["kind"],
+                        op.get("caduca"))
+            _mostrar_reanudar(op)
 
     # ── Copiar ─────────────────────────────────────────────────────────────
     def do_copy(e):
@@ -878,6 +942,7 @@ def _build_copy_content(
             _start_progress_ticker()
 
             op, op_log = _new_operation("copy")
+            _recordar_caducidad(op, op_log, _lanzar_copia)
             op_log(f"\n### Copy started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
             op_log(f"📤 Copying {origen} to MinIO {perfil_rclone}:/{destino}\n")
             # Todas las etiquetas del perfil, también las vacías: se escriben todas en cada fichero copiado. Solo
@@ -929,6 +994,7 @@ def _build_copy_content(
             _start_progress_ticker()
 
             op, op_log = _new_operation("check")
+            _recordar_caducidad(op, op_log, _lanzar_check)
             op_log(f"\n### Check started at {datetime.now():%Y-%m-%d %H:%M:%S} ###\n")
             op_log(f"🔍 Checking {origen} against MinIO {perfil_rclone}:/{destino}\n\n")
 
@@ -1007,6 +1073,7 @@ def _build_copy_content(
                 wrap=True,
             ),
             ft.Container(height=12),
+            resume_slot,
             progress_block,
             ft.Container(height=16),
             section_title("LOG OUTPUT"),

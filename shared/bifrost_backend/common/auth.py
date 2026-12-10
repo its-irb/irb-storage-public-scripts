@@ -108,6 +108,25 @@ def guardar_credenciales_minio(
     log.debug("credentials: profile kept in memory (not written to disk)\n%s", perfil.vista())
 
 
+def tiempo_texto(restante: timedelta) -> str:
+    """"6d 23h", "5h 20min", "12min": lo que queda, en la unidad que importa (en horas y minutos si es menos de un día)."""
+    total = max(int(restante.total_seconds()), 0)
+    dias, resto = divmod(total, 86400)
+    horas, minutos = resto // 3600, resto % 3600 // 60
+    if dias:
+        return f"{dias}d {horas}h"
+    if horas:
+        return f"{horas}h {minutos}min" if minutos else f"{horas}h"
+    return f"{max(minutos, 1)}min"
+
+
+def caducidad_de_credenciales(perfil: str) -> datetime | None:
+    """Cuándo caducan las credenciales que hay ahora en memoria para `perfil` (None: no hay o no se sabe). Una operación la
+    guarda al lanzarse: un rclone en marcha se queda con las suyas aunque luego se renueven."""
+    p = SESION.obtener(perfil)
+    return p.caduca if p else None
+
+
 @dataclass(frozen=True)
 class SessionInfo:
     """Usuario y tiempo restante del session_token STS guardado en un perfil rclone."""
@@ -131,7 +150,7 @@ class SessionInfo:
             return "unknown"
         if self.expired:
             return "expired"
-        return f"{self.remaining.days}d {self.remaining.seconds // 3600}h"
+        return tiempo_texto(self.remaining)
 
 
 def get_session_info(profile_name: str) -> SessionInfo | None:

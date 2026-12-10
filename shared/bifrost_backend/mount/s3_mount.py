@@ -15,10 +15,11 @@ import platform
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
-from ..common.perfiles_rclone import entorno_para
+from ..common.perfiles_rclone import SESION, entorno_para
 from ..common.rclone import get_rclone_executable
 from ..common.rclone_mount import (
     MountError, drain_rclone_log, is_mounted, mount_and_wait, obtener_letra_unidad_disponible,
@@ -47,6 +48,9 @@ _MOUNT_OPTIONS = [
 _VFS_FLAGS_WITH_VALUE = {"--vfs-cache-mode", "--vfs-cache-max-size", "--cache-dir"}
 
 _s3_mount_processes: list[subprocess.Popen] = []   # rclone de los montajes de esta sesión
+# Cuándo caducan las credenciales con las que se lanzó cada montaje (un rclone en marcha no las puede cambiar: muere al
+# caducar). Solo de los montajes de esta sesión; de los de otra sesión o ventana no se sabe.
+_caducidad_montaje: dict[str, datetime | None] = {}
 
 
 class BucketMountsBusyError(MountError):
@@ -98,6 +102,8 @@ def mount_profile(perfil: str) -> str:
         MountError: cualquier otro fallo del montaje, ya traducido para el usuario.
     """
     env = entorno_para(perfil, base=fuse_env())   # solo las credenciales de este servidor
+    en_memoria = SESION.obtener(perfil)
+    caduca = en_memoria.caduca if en_memoria else None
     existing = active_mount_point(perfil, scan=True)
     if existing:
         log.info("mount %s: already mounted at %s", perfil, existing)
@@ -119,6 +125,7 @@ def mount_profile(perfil: str) -> str:
     log.info("mounting %s: at %s", perfil, mount_point)
     proceso = mount_and_wait(_mount_command(perfil, mount_point), Path(mount_point), _log_path(perfil), env=env)
     _s3_mount_processes.append(proceso)
+    _caducidad_montaje[perfil] = caduca
     return mount_point
 
 
@@ -189,6 +196,7 @@ def unmount_profile(perfil: str) -> bool:
     Para el rclone que lo sirve: el de esta sesión o, si es de una sesión anterior u otra ventana, el que lo tiene en
     su línea de comandos. Nunca cierra otros rclone (una copia de Bifrost Transfer, otros montajes).
     """
+    _caducidad_montaje.pop(perfil, None)
     proceso = _take_session_process(perfil)
     if proceso is not None:
         return _unmount(proceso.args[3], _log_path(perfil), proceso)
@@ -209,6 +217,12 @@ def desmontar_todos_los_mounts_s3() -> None:
         except Exception as ex:
             log.warning("closing the mount of %s failed: %s", perfil, ex)
     _s3_mount_processes.clear()
+    _caducidad_montaje.clear()
+
+
+def mount_expiry(perfil: str) -> datetime | None:
+    """Cuándo caducan las credenciales del montaje de `perfil` de esta sesión (None: no se sabe o no está montado)."""
+    return _caducidad_montaje.get(perfil)
 
 
 def _unmount(mount_point: str, log_path: Path, proceso: subprocess.Popen | None = None) -> bool:

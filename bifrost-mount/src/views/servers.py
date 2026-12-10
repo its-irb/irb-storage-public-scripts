@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from datetime import datetime, timezone
 from typing import Callable
 
 import flet as ft
@@ -11,6 +13,7 @@ import flet as ft
 from bifrost_backend import backend
 from bifrost_backend.common.constants import NO_LDAP, STS_MARGEN_MONTAJE_DIAS
 from bifrost_frontend.frontend import *
+from bifrost_frontend.views.margen import FALLOS_RENOVACION
 
 from views.server_card import ServerCard
 from views.winfsp_dialog import prompt_install_winfsp
@@ -44,8 +47,13 @@ def build_servers_content(
     # ── Pintar (solo desde el hilo de la UI) ──────────────────────────────
     def _show(srv: str, status: str = "", color: str = C_TEXT_DIM) -> None:
         cards[srv].show(mount_point=mount_points[srv], session=backend.get_session_info(_profile(srv)),
-                        status=status, status_color=color, busy=srv in busy)
+                        status=status, status_color=color, busy=srv in busy, mount_restante=_restante_del_montaje(srv))
         page.update()
+
+    def _restante_del_montaje(srv: str):
+        """Lo que queda a las credenciales con las que se lanzó el montaje de `srv` (None: no está montado o no se sabe)."""
+        caduca = backend.mount_expiry(_profile(srv)) if mount_points[srv] else None
+        return caduca - datetime.now(timezone.utc) if caduca else None
 
     def _start(srv: str, status: str) -> None:
         busy.add(srv)
@@ -186,8 +194,77 @@ def build_servers_content(
 
         backend.safe_thread(page, _do).start()
 
+    def remontar(srv: str) -> None:
+        """Renueva las credenciales de `srv` y vuelve a montarlo: un montaje se queda con las credenciales que tenía al
+        montarse y muere cuando caducan, así que no basta con renovarlas."""
+        if srv in busy:
+            return
+        pedir_contrasena(
+            page, usuario=usuario, no_ldap=NO_LDAP, title=f"Remount {srv}",
+            message="Remounting gets new credentials and reconnects the server. Anything open from it will stop.",
+            boton="Renew and remount", on_ok=lambda c: _remontar(srv, c))
+
+    def _remontar(srv: str, contrasena) -> None:
+        _start(srv, "Renewing credentials...")
+        irb = servers[srv]
+
+        def _do() -> None:
+            resultado = backend.renovar_perfil(_profile(srv), irb["endpoint"], usuario, contrasena,
+                                               irb.get("extra_rclone_config"))
+            if resultado != "ok":
+                def _fallo() -> None:
+                    _finish(srv)
+                    show_dialog(page, "Credentials not renewed",
+                                f"{FALLOS_RENOVACION.get(resultado, resultado)} {srv} was not remounted.", C_ERROR)
+                backend.ui_call(page, _fallo)
+                return
+            backend.ui_call(page, lambda: _start(srv, "Unmounting..."))
+            log.info("remount: server=%s", srv)
+            try:
+                desmontado = backend.unmount_profile(_profile(srv))
+            except Exception:
+                log.exception("unmount %s failed", srv)
+                desmontado = False
+
+            def _despues() -> None:
+                if not desmontado:
+                    _finish(srv)
+                    show_issue(page, backend.UNMOUNT_FAILED, is_web=False, context=srv, screen="mount")
+                    return
+                mount_points[srv] = None
+                _finish(srv)
+                mount(srv)                         # con credenciales nuevas: monta sin volver a pedir nada
+            backend.ui_call(page, _despues)
+
+        backend.safe_thread(page, _do).start()
+
     def renew(srv: str) -> None:
         show_renew_dialog(page, perfil=_profile(srv), usuario=usuario, on_renew=lambda dias: on_credentials(srv, dias))
+
+    def _vigilar_caducidad() -> None:
+        """Repinta las tarjetas cada minuto mientras haya algo montado: la caducidad de un montaje avanza sola y el aviso
+        tiene que aparecer aunque el usuario no toque nada. Una pantalla nueva sustituye a la anterior."""
+        token = object()
+        _vigilante["id"] = token
+
+        def _repintar() -> None:
+            for s in servers:
+                if s not in busy and mount_points[s]:
+                    _show(s)
+
+        def _loop() -> None:
+            while True:
+                time.sleep(60)
+                if _vigilante["id"] is not token:
+                    return
+                try:
+                    next(iter(cards.values())).control.page          # RuntimeError: la pantalla ya no está
+                except RuntimeError:
+                    return
+                if any(mount_points.values()):
+                    backend.ui_call(page, _repintar)
+
+        threading.Thread(target=_loop, daemon=True).start()
 
     # ── Estado inicial: dónde está montado cada servidor (también por una sesión anterior u otra ventana) ──
     def _active(srv: str) -> str | None:
@@ -212,10 +289,12 @@ def build_servers_content(
 
     for srv, irb in servers.items():
         cards[srv] = ServerCard(srv, irb["endpoint"], on_mount=lambda s=srv: mount(s),
-                                on_unmount=lambda s=srv: unmount(s), on_renew=lambda s=srv: renew(s))
+                                on_unmount=lambda s=srv: unmount(s), on_renew=lambda s=srv: renew(s),
+                                on_remount=lambda s=srv: remontar(s))
         cards[srv].show(mount_point=None, session=backend.get_session_info(_profile(srv)), status="Checking...",
                         busy=True)
     backend.safe_thread(page, _load).start()
+    _vigilar_caducidad()
 
     return ft.Column(
         [
@@ -242,6 +321,9 @@ def build_servers_content(
         spacing=0,
         scroll=ft.ScrollMode.AUTO,
     )
+
+
+_vigilante: dict = {"id": None}   # el repintado periódico de la pantalla en uso (ver _vigilar_caducidad)
 
 
 def _openable(mount_point: str) -> str:

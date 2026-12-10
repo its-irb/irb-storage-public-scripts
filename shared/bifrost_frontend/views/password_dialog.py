@@ -27,15 +27,17 @@ def pedir_contrasena(
     on_ok: Callable[[backend.Contrasena], None],
     on_cancel: Callable[[], None] | None = None,
     accion_extra: tuple[str, Callable[[], None]] | None = None,
+    boton: str = "Continue",
 ) -> None:
     """Pide la contraseña de `usuario`. Si es correcta (con LDAP se comprueba; sin LDAP no se puede), cierra el diálogo y
     llama a `on_ok(Contrasena)`. Con Cancelar llama a `on_cancel`. `accion_extra` añade un tercer botón (texto y
-    función) que cierra el diálogo y sigue sin contraseña."""
+    función) que cierra el diálogo y sigue sin contraseña. `boton` es el texto del botón principal: nombra lo que
+    va a pasar ("Renew", "Renew and copy"), no "Continue" cuando se puede evitar."""
     pass_tf, pass_col = styled_field("Password", password=True)
     pass_tf.autofocus = True
     err = ErrorBanner(visible=False)
     busy = ft.ProgressRing(width=16, height=16, stroke_width=2, color=C_PRIMARY, visible=False)
-    ok_btn = btn_primary("Continue", icon=ft.Icons.CHECK)
+    ok_btn = btn_primary(boton, icon=ft.Icons.CHECK)
     cancel_btn = btn_secondary("Cancel")
 
     def _set_busy(value: bool) -> None:
@@ -90,9 +92,9 @@ def pedir_contrasena(
     pass_tf.on_submit = submit
     ok_btn.on_click = submit
     cancel_btn.on_click = cancel
-    botones = [cancel_btn, ok_btn]
+    botones = [busy, cancel_btn, ok_btn]       # el indicador de espera junto a los botones, sin hueco extra en el cuerpo
     if accion_extra:
-        botones.insert(1, btn_secondary(accion_extra[0], on_click=extra))
+        botones.insert(2, btn_secondary(accion_extra[0], on_click=extra))
 
     open_dialog(
         page,
@@ -104,7 +106,6 @@ def pedir_contrasena(
             ft.Text(message, size=13, color=C_TEXT_DIM),
             pass_col,
             err,
-            ft.Row([busy], alignment=ft.MainAxisAlignment.END),
         ],
         actions=botones,
     )

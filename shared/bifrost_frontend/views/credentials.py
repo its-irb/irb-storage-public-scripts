@@ -175,6 +175,7 @@ def build_credentials_content(
             title="Renew MinIO credentials",
             message=f"Type your password to get new credentials for {perfil_rclone}. "
                     "BIFROST does not keep it: it is used now and then discarded.",
+            boton="Renew",
             on_ok=_con_contrasena, on_cancel=_sin_contrasena,
         )
 

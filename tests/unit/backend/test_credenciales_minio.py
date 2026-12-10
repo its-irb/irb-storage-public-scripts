@@ -316,3 +316,51 @@ def test_renovar_perfil_guarda_las_credenciales_y_dice_el_motivo_si_falla(monkey
         raise requests.exceptions.ConnectTimeout()
     monkeypatch.setattr(auth, "get_credentials", sin_red)
     assert auth.renovar_perfil("minio", ENDPOINT, "natalia", "x") == "unreachable"
+
+
+# ── caducidad de cada operación y de cada montaje ───────────────────────────
+
+@pytest.mark.parametrize("restante, texto", [
+    (timedelta(days=6, hours=23, minutes=40), "6d 23h"),
+    (timedelta(days=1), "1d 0h"),
+    (timedelta(hours=5, minutes=20), "5h 20min"),
+    (timedelta(hours=5), "5h"),
+    (timedelta(minutes=12), "12min"),
+    (timedelta(seconds=20), "1min"),
+    (timedelta(seconds=-5), "1min"),
+])
+def test_tiempo_texto_usa_la_unidad_que_importa(restante, texto):
+    assert auth.tiempo_texto(restante) == texto
+
+
+def test_la_caducidad_del_perfil_se_puede_apuntar_al_lanzar_una_operacion():
+    assert auth.caducidad_de_credenciales("minio") is None
+    _guardar(token=_token("natalia", timedelta(days=2)))
+    apuntada = auth.caducidad_de_credenciales("minio")
+    assert timedelta(days=1, hours=23) < apuntada - datetime.now(timezone.utc) <= timedelta(days=2)
+    _guardar(token=_token("natalia", timedelta(days=7)))                  # renovar después no cambia lo apuntado
+    assert auth.caducidad_de_credenciales("minio") > apuntada
+
+
+def test_el_montaje_apunta_la_caducidad_con_la_que_se_lanzo(monkeypatch, tmp_path):
+    from bifrost_backend.mount import s3_mount
+    _guardar(token=_token("natalia", timedelta(days=2)))
+    monkeypatch.setattr(s3_mount, "fuse_env", lambda: {})
+    monkeypatch.setattr(s3_mount, "active_mount_point", lambda perfil, scan=False: None)
+    monkeypatch.setattr(s3_mount, "_stop_lost_mounts", lambda perfil: None)
+    monkeypatch.setattr(s3_mount, "_unmount_bucket_mounts", lambda perfil: None)
+    monkeypatch.setattr(s3_mount, "profile_folder", lambda perfil: tmp_path / perfil)
+    monkeypatch.setattr(s3_mount, "prepare_mount_point", lambda folder: False)
+    monkeypatch.setattr(s3_mount, "get_rclone_executable", lambda: "rclone")
+    monkeypatch.setattr(s3_mount.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(s3_mount, "mount_and_wait", lambda *a, **kw: _ProcesoFalso())
+    s3_mount._s3_mount_processes.clear()
+    s3_mount._caducidad_montaje.clear()
+    assert s3_mount.mount_expiry("minio") is None
+    s3_mount.mount_profile("minio")
+    lanzado = s3_mount.mount_expiry("minio")
+    assert timedelta(days=1, hours=23) < lanzado - datetime.now(timezone.utc) <= timedelta(days=2)
+    _guardar(token=_token("natalia", timedelta(days=7)))                  # renovar en memoria no alarga el montaje
+    assert s3_mount.mount_expiry("minio") == lanzado
+    s3_mount._s3_mount_processes.clear()
+    s3_mount._caducidad_montaje.pop("minio", None)
