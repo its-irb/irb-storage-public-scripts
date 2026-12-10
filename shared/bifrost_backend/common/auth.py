@@ -227,6 +227,30 @@ def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, 
     return renovar_perfil(irb["profile"], irb["endpoint"], usuario, contrasena, irb.get("extra_rclone_config"), segundos)
 
 
+def descartar_credenciales_de_otro_usuario(usuario: str) -> bool:
+    """Si lo que hay en memoria pertenece a otra persona (o no se sabe de quién es), lo descarta todo. Devuelve True si
+    descartó algo.
+
+    Se decide por el dueño de los tokens y no por el estado de la pantalla: sin esto, una cuenta que entra sin pasar por
+    "Back to login" (cerrando la pestaña, o dos pestañas) y a la que un servidor le rechaza la contraseña se quedaría
+    con las credenciales de la cuenta anterior en ese servidor, y rclone las usaría."""
+    for nombre in SESION.nombres():
+        perfil = SESION.obtener(nombre)
+        token = perfil.secretos.get("session_token") if perfil else ""
+        if not token:
+            continue
+        try:
+            dueno = _datos_del_token(token)[0]
+        except Exception:
+            dueno = None
+        if dueno != usuario:
+            log.info("credentials: those in memory belong to another user; discarding all before the login of %s",
+                     usuario)
+            SESION.olvidar_todo()
+            return True
+    return False
+
+
 def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,
                                   dias: float | None = None) -> dict[str, str]:
     """Pide credenciales STS de **todos** los servidores MinIO con la misma contraseña (al entrar, para poder soltarla
@@ -236,6 +260,7 @@ def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,
     Returns:
         {servidor: "ok" | "denied" | "unreachable" | "error"}
     """
+    descartar_credenciales_de_otro_usuario(usuario)
     segundos = duracion_sts_segundos() if dias is None else duracion_sts_segundos(dias)
     servidores = list(MINIO_SERVERS)
     with ThreadPoolExecutor(max_workers=len(servidores)) as pool:

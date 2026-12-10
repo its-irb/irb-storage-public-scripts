@@ -86,3 +86,48 @@ def test_get_credentials_envia_el_texto_de_la_contraseña(monkeypatch):
     assert enviado["LDAPPassword"] == CLAVE
     auth.get_credentials("https://x", "natalia", CLAVE, 900)      # un str normal también vale
     assert enviado["LDAPPassword"] == CLAVE
+
+
+# ── otra cuenta entra en el mismo proceso ───────────────────────────────────
+
+def _token(usuario):
+    import datetime
+    import jwt
+    exp = int((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).timestamp())
+    return jwt.encode({"exp": exp, "ldapUsername": usuario}, "clave-de-prueba-de-32-bytes-o-mas-0123", algorithm="HS256")
+
+
+def _sesion_de(usuario, perfiles=("minio", "minio-archive", "irbminio")):
+    for p in perfiles:
+        auth.guardar_credenciales_minio(f"AK-{usuario}", "SK", _token(usuario), "https://x", p)
+
+
+def test_al_entrar_otra_cuenta_no_queda_ninguna_credencial_de_la_anterior(monkeypatch):
+    _sesion_de("ana")
+    endpoints = _endpoints()
+    respuestas = {e: {"AccessKeyId": "AK-bea", "SecretAccessKey": "S", "SessionToken": _token("bea")}
+                  for e in endpoints.values()}
+    respuestas[endpoints["minio-archive"]] = None          # a bea ese servidor le rechaza la contraseña
+    _respuestas(monkeypatch, respuestas)
+    assert auth.renovar_credenciales_de_todos("bea", "x")["minio-archive"] == "denied"
+    assert SESION.obtener("minio-archive") is None         # no se queda con las de ana
+    assert {SESION.obtener(p).secretos["access_key_id"] for p in SESION.nombres()} == {"AK-bea"}
+
+
+def test_si_entra_la_misma_cuenta_se_conserva_lo_que_habia(monkeypatch):
+    _sesion_de("ana")
+    from bifrost_backend.common.perfiles_rclone import PerfilRclone
+    SESION.guardar(PerfilRclone("ana-smbmount-filer", {"type": "smb"}, {"pass": "obs"}))   # un share de NetApp suyo
+    _respuestas(monkeypatch, {e: CREDS for e in _endpoints().values()})
+    assert auth.descartar_credenciales_de_otro_usuario("ana") is False
+    assert SESION.obtener("ana-smbmount-filer") is not None
+
+
+def test_un_token_ilegible_se_descarta_por_si_acaso():
+    auth.guardar_credenciales_minio("A", "S", "esto-no-es-un-jwt", "https://x", "minio")
+    assert auth.descartar_credenciales_de_otro_usuario("ana") is True
+    assert SESION.nombres() == []
+
+
+def test_sin_nada_en_memoria_no_descarta_nada():
+    assert auth.descartar_credenciales_de_otro_usuario("ana") is False
