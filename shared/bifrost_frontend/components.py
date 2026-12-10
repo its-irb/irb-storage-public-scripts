@@ -2,6 +2,7 @@
 
 import logging
 import os
+from datetime import timedelta
 from typing import Callable
 
 import flet as ft
@@ -108,6 +109,11 @@ def expiry_label(session) -> tuple[str, str]:
         return "Credentials: unknown expiry", C_TEXT_DIM
     if session.expired:
         return "Credentials expired", C_ERROR
+    if backend.en_un_job():
+        # En el clúster las credenciales duran lo que el job: que queden pocas horas es lo normal, no un aviso. Solo se
+        # marca cuando quedan menos de 30 minutos.
+        color = C_WARNING if session.remaining < timedelta(minutes=30) else C_ACCENT
+        return f"Credentials expire in {session.remaining_text()}", color
     dias = session.remaining.days
     color = C_ERROR if dias < 1 else C_WARNING if dias <= STS_MARGEN_DIAS else C_ACCENT
     return f"Credentials expire in {session.remaining_text()}", color

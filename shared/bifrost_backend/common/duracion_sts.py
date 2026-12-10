@@ -32,8 +32,10 @@ def parsear_tiempo_squeue(texto: str) -> int | None:
 
 
 def en_un_job() -> bool:
-    """True dentro de un job de SLURM (Open OnDemand): allí las credenciales duran lo que el job y no se renuevan."""
-    return bool(os.environ.get("SLURM_JOB_ID"))
+    """True en el clúster (Open OnDemand), dentro de un job de SLURM: allí las credenciales duran lo que el job y no se
+    renuevan. Cuenta también `BIFROST_CLUSTER=1` aunque falte `SLURM_JOB_ID`: es el clúster, y se piden menos horas por si
+    acaso en vez de los 7 días de un equipo de escritorio."""
+    return bool(os.environ.get("SLURM_JOB_ID")) or os.environ.get("BIFROST_CLUSTER") == "1"
 
 
 def segundos_restantes_del_job() -> tuple[bool, int | None]:
@@ -41,6 +43,9 @@ def segundos_restantes_del_job() -> tuple[bool, int | None]:
     leer: (True, None)."""
     job = os.environ.get("SLURM_JOB_ID")
     if not job:
+        if en_un_job():
+            log.warning("sts: BIFROST_CLUSTER=1 but there is no SLURM_JOB_ID; the remaining time of the job is unknown")
+            return True, None
         return False, None
     try:
         r = subprocess.run(["squeue", "-h", "-j", job, "-o", "%L"], capture_output=True, text=True, timeout=10)

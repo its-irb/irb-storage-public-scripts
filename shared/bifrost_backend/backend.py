@@ -30,7 +30,7 @@ from .common.auth import (
     tiempo_texto,
     validar_credenciales_ldap,
 )
-from .common.duracion_sts import duracion_sts_segundos
+from .common.duracion_sts import duracion_sts_segundos, en_un_job
 from .common.secreto import Contrasena, revelar
 from .common.perfiles_rclone import SESION as _SESION
 

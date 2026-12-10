@@ -114,7 +114,8 @@ class ServerCard:
 
         # Lo que queda a las credenciales DEL MONTAJE, no a las que hay ahora en memoria (que pueden ser más nuevas)
         caducado = mounted and mount_restante is not None and mount_restante <= timedelta(0)
-        por_caducar = (mounted and mount_restante is not None and not caducado
+        # En el clúster las credenciales caducan con el job, y con él acaba la sesión: no hay nada que avisar de antemano
+        por_caducar = (mounted and mount_restante is not None and not caducado and not backend.en_un_job()
                        and mount_restante < timedelta(days=STS_MARGEN_MONTAJE_DIAS))
         if caducado:
             self._note.value = ("The credentials of this mount have expired, so it can no longer read from MinIO. "

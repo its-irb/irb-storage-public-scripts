@@ -299,8 +299,8 @@ def _build_copy_content(
         """Una sola vez, cuando a las credenciales de la operación en marcha les quedan menos de 30 minutos: un rclone
         en marcha no las puede renovar y se parará al caducar. Lo dice en el panel, que es lo que el usuario mira."""
         caduca = _active_proceso.get("caduca")
-        if not caduca or _active_proceso.get("aviso_caducidad"):
-            return
+        if not caduca or _active_proceso.get("aviso_caducidad") or backend.en_un_job():
+            return                  # en el clúster caducan con el job: la sesión entera acaba a esa hora
         restante = caduca - datetime.now(timezone.utc)
         if restante > timedelta(minutes=30):
             return

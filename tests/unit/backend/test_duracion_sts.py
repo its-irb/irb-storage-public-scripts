@@ -26,6 +26,7 @@ def test_parsear_tiempo_squeue(texto, segundos):
 @pytest.fixture
 def sin_job(monkeypatch):
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    monkeypatch.delenv("BIFROST_CLUSTER", raising=False)
 
 
 def _squeue(monkeypatch, salida="", rc=0, error=None):
@@ -73,3 +74,16 @@ def test_un_job_a_punto_de_acabar_pide_el_minimo(monkeypatch):
 def test_si_no_se_puede_leer_el_job_se_piden_24_horas(monkeypatch, kw):
     _squeue(monkeypatch, **kw)
     assert duracion_sts_segundos() == DIA
+
+
+def test_en_el_cluster_sin_numero_de_job_se_piden_24_horas_y_no_7_dias(monkeypatch):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    monkeypatch.setenv("BIFROST_CLUSTER", "1")
+    assert duracion_sts_segundos() == DIA
+    assert duracion_sts.en_un_job() is True
+
+
+def test_fuera_del_cluster_no_cuenta_como_job(monkeypatch):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    monkeypatch.delenv("BIFROST_CLUSTER", raising=False)
+    assert duracion_sts.en_un_job() is False
