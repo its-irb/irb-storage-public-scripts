@@ -644,6 +644,34 @@ if IS_CLUSTER:
             before_main=None,
         ).handle(websocket)
 
+    # Con una pestaña del navegador abierta, Hypercorn no termina al recibir SIGTERM (se queda esperando la conexión del
+    # WebSocket: comprobado, sigue vivo pasado un minuto) y tampoco llega el aviso de cierre de ASGI. SLURM acaba mandando
+    # SIGKILL, sin ninguna oportunidad de limpiar, y los shares de NetApp se quedaban montados. Por eso la limpieza se
+    # hace en cuanto llega la señal y no al salir. Hypercorn pone su propio manejador de SIGTERM en el bucle de eventos
+    # (y deja sin efecto el de `register_shutdown`), así que se sustituye aquí, ya con el bucle en marcha.
+    def _limpiar_al_recibir_sigterm() -> None:
+        import signal
+        loop = asyncio.get_running_loop()
+
+        def _al_recibir() -> None:
+            backend.request_shutdown("SIGTERM")            # desmonta los shares, una sola vez
+            loop.remove_signal_handler(signal.SIGTERM)      # vuelve a la acción por defecto
+            os.kill(os.getpid(), signal.SIGTERM)            # y termina ya: el job se está cancelando
+
+        loop.add_signal_handler(signal.SIGTERM, _al_recibir)
+
+    _app_fastapi = app
+
+    async def app(scope, receive, send):                  # lo que arranca Hypercorn (`...main:app`)
+        if scope["type"] == "lifespan":
+            async def _recibir():
+                mensaje = await receive()
+                if mensaje["type"] == "lifespan.startup":
+                    _limpiar_al_recibir_sigterm()
+                return mensaje
+            return await _app_fastapi(scope, _recibir, send)
+        return await _app_fastapi(scope, receive, send)
+
 # ============================================================================
 # ENTRY POINT
 # ============================================================================
