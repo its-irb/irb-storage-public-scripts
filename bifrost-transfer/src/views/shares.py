@@ -219,6 +219,11 @@ def _build_shares_content(
         )
 
     rows = [_make_row(s["name"]) for s in shares]
+    # Los shares que ya están montados salen marcados: la vista se rehace cada vez que se entra en ella (y tras recargar la
+    # pestaña) y las filas nacen sin marca, así que se mira lo que está montado de verdad.
+    for _nombre, _datos in recursos_cifs_dict.items():
+        if backend.is_mounted(_datos["punto_montaje"]):
+            _mounted_badges[_nombre].visible = True
 
     es_admin_its = "its" in grupos_ldap
 
