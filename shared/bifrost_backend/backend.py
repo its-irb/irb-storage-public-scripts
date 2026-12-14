@@ -120,6 +120,8 @@ from .transfer.smb import (
     nombre_perfil_smb,
     perfil_smb,
     registrar_perfiles_smb,
+    filtrar_shares_con_acceso,
+    comprobar_acceso_share,
     generar_punto_montaje,
     montar_share_rclone,
     desmontar_todos_los_shares,

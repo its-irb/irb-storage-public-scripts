@@ -6,14 +6,16 @@ import json
 import logging
 import os
 import platform
+import re
 import requests
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..common.logs import rclone_log_path
 from ..common.perfiles_rclone import SESION, PerfilRclone, entorno_para
-from ..common.rclone import get_rclone_executable, obscurecer
+from ..common.rclone import _subprocess_kwargs, get_rclone_executable, obscurecer
 from ..common.secreto import revelar
 from ..mount.mount_points import force_unmount, wait_unmounted
 from ..mount.processes import pids_serving, stop_pid
@@ -188,6 +190,70 @@ def registrar_perfiles_smb(shares: list[dict], credenciales_smb: dict) -> list[s
         log.debug("netapp: rclone profile\n%s", perfil.vista())
         nombres.append(nombre)
     return nombres
+
+
+# Cómo termina rclone cuando no se puede entrar en un share. El orden importa: el primero que coincida decide.
+_ACCESO_PATRONES = (
+    ("notfound", re.compile(r"network name not found|bad_network_name", re.I)),
+    ("denied", re.compile(r"access (is )?denied|permission denied|not granted those rights|logon failure", re.I)),
+)
+_ACCESO_TIMEOUT = 15.0   # segundos por share
+_ACCESO_HILOS = 8
+
+
+def comprobar_acceso_share(nombre_perfil: str, share: str, timeout: float = _ACCESO_TIMEOUT) -> tuple[str, str]:
+    """Comprueba de verdad si el usuario puede entrar en un share: conecta con el servidor y lista su raíz (es lo que
+    luego hace el montaje). Devuelve (estado, detalle) con estado en:
+
+      "ok"        se pudo listar
+      "denied"    el servidor lo rechaza (sin permiso)
+      "notfound"  el servidor no tiene un share con ese nombre
+      "unknown"   cualquier otra cosa (tiempo agotado, error raro): no se sabe, así que no se descarta
+    """
+    try:
+        r = subprocess.run([get_rclone_executable(), "lsd", f"{nombre_perfil}:/{share}"], env=entorno_para(nombre_perfil),
+                           capture_output=True, text=True, timeout=timeout, **_subprocess_kwargs())
+    except subprocess.TimeoutExpired:
+        return "unknown", "timeout"
+    except OSError as e:
+        return "unknown", type(e).__name__
+    if r.returncode == 0:
+        return "ok", ""
+    lineas = [ln.strip() for ln in (r.stderr or "").splitlines() if ln.strip()]
+    texto = " ".join(lineas)
+    for estado, patron in _ACCESO_PATRONES:
+        if patron.search(texto):
+            return estado, (lineas[-1] if lineas else "")[:160]
+    return "unknown", (lineas[-1] if lineas else f"rc={r.returncode}")[:160]
+
+
+def filtrar_shares_con_acceso(shares: list[dict], usuario_smb: str) -> tuple[list[dict], list[tuple[str, str]]]:
+    """Separa los shares de la lista del proxy entre los que el usuario puede abrir y los que no.
+
+    La lista del proxy no es fiable para esto: se calcula comparando nombres de usuario y de grupo con las ACL del share,
+    y no ve los permisos de la carpeta ni si el share existe de verdad en el servidor. Aquí se comprueba contra el
+    servidor, en paralelo. Los perfiles SMB ya tienen que estar registrados (`registrar_perfiles_smb`).
+
+    Returns:
+        (visibles, ocultos): `ocultos` es [(nombre, "denied" | "notfound")]. Si no se sabe ("unknown"), el share se queda
+        en la lista: es mejor ofrecer uno de más que esconder uno al que sí se tiene acceso.
+    """
+    if not shares:
+        return [], []
+
+    def _uno(share: dict) -> tuple[dict, str, str]:
+        estado, detalle = comprobar_acceso_share(nombre_perfil_smb(usuario_smb, share["host"]), share["name"])
+        log.info("netapp share %s: access %s%s", share["name"], estado, f" ({detalle})" if detalle else "")
+        return share, estado, detalle
+
+    inicio = time.monotonic()
+    with ThreadPoolExecutor(max_workers=min(_ACCESO_HILOS, len(shares))) as pool:
+        resultados = list(pool.map(_uno, shares))
+    visibles = [s for s, estado, _ in resultados if estado not in ("denied", "notfound")]
+    ocultos = [(s["name"], estado) for s, estado, _ in resultados if estado in ("denied", "notfound")]
+    log.info("netapp: %d of %d share(s) can be opened; hidden: %s (%.1f s)", len(visibles), len(shares),
+             ", ".join(f"{n} ({e})" for n, e in ocultos) or "none", time.monotonic() - inicio)
+    return visibles, ocultos
 
 
 def generar_punto_montaje(usuario_actual: str, nombre_share: str) -> str:

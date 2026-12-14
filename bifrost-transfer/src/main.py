@@ -158,6 +158,7 @@ def main(page: ft.Page):
         "usar_privilegios":      False,
         "credenciales_admin":    None,
         "credenciales_smb":      None,
+        "shares_sin_acceso":     [],         # [(nombre, "denied" | "notfound")]: los que el proxy lista pero no se pueden abrir
         "netapp_error":          None,       # por qué no se pudo preparar NetApp al entrar (motivo de ProxyError)
         "shares_accesibles":     [],
         "mounts_activos":        [],
@@ -305,7 +306,7 @@ def main(page: ft.Page):
         y monte sin volver a pedir la contraseña. Va a la vez que las credenciales de MinIO. Un fallo no impide entrar:
         `netapp_error` guarda el motivo y el botón lo enseña con "Retry" (que sí pedirá la contraseña). Los shares se
         siguen montando uno a uno, cuando el usuario lo pide."""
-        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], grupos_ldap=[])
+        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], shares_sin_acceso=[], grupos_ldap=[])
         try:
             creds_ldap = {"usuario": usuario, "password": contrasena}
             grupos = backend.get_ldap_groups(usuario)
@@ -313,6 +314,7 @@ def main(page: ft.Page):
             shares = backend.obtener_shares_accesibles(grupos, usuario, contrasena, smb["usuario"],
                                                        backend.EXCEPCION_FILERS, False)
             backend.registrar_perfiles_smb(shares, smb)
+            shares, sin_acceso = backend.filtrar_shares_con_acceso(shares, smb["usuario"])
         except backend.ProxyError as ex:
             log.warning("netapp shares: could not be prepared at login (%s)", ex.motivo)
             state["netapp_error"] = ex.motivo
@@ -321,7 +323,8 @@ def main(page: ft.Page):
             log.exception("netapp: could not be prepared at login")
             state["netapp_error"] = "server"
             return
-        state.update(grupos_ldap=grupos, shares_accesibles=shares, credenciales_smb={"usuario": smb["usuario"]})
+        state.update(grupos_ldap=grupos, shares_accesibles=shares, shares_sin_acceso=sin_acceso,
+                     credenciales_smb={"usuario": smb["usuario"]})
         _SMB_USERS.add(smb["usuario"])         # para desmontar al cerrar
         log.info("netapp: %d share(s) ready at login", len(shares))
 
@@ -342,6 +345,7 @@ def main(page: ft.Page):
             state["mounts_activos"].clear()
             state["credenciales_smb"] = None
             state["netapp_error"] = None
+            state["shares_sin_acceso"] = []
             state["shares_accesibles"] = []
             state["usar_privilegios"] = False
             state["credenciales_admin"] = None
@@ -520,7 +524,9 @@ def main(page: ft.Page):
                         page, "NetApp", "Could not prepare the credentials for the NetApp shares.", C_ERROR))
                     return
                 state["credenciales_smb"] = {"usuario": state["credenciales_smb"]["usuario"]}   # sin contraseña
+                shares, sin_acceso = backend.filtrar_shares_con_acceso(shares, state["credenciales_smb"]["usuario"])
                 state["netapp_error"]          = None
+                state["shares_sin_acceso"]     = sin_acceso
                 state["shares_accesibles"]     = shares
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
 
@@ -533,6 +539,7 @@ def main(page: ft.Page):
                         grupos_ldap=state["grupos_ldap"],
                         on_back=go_copy,
                         on_admin_activated=on_admin_activated,
+                        sin_acceso=state["shares_sin_acceso"],
                     ))
                 backend.ui_call(page, _show)
             finally:
@@ -554,6 +561,7 @@ def main(page: ft.Page):
                 grupos_ldap=state["grupos_ldap"],
                 on_back=go_copy,
                 on_admin_activated=on_admin_activated,
+                sin_acceso=state["shares_sin_acceso"],
             ))
             return
         if state.get("netapp_error") and not state.get("_cifs_loading"):

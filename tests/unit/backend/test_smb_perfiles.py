@@ -179,3 +179,78 @@ def test_el_log_dice_que_entrada_de_la_acl_dejo_pasar_cada_share(monkeypatch, ca
     assert "netapp share its: listed (group match) host=filer12-nas1.sc.irbbarcelona.org path=/its" in texto
     assert "'permission': 'no_access'" in texto                       # se ve el permiso de la entrada que lo dejó pasar
     assert "ajeno" not in texto
+
+
+# ── comprobar el acceso real a cada share ───────────────────────────────────
+
+def _rclone_falso(tmp_path, respuestas):
+    """Un `rclone` de mentira (script) que contesta según el share: {"nombre": (código, stderr)}."""
+    casos = "\n".join(f'  *"/{n}") echo "{err}" >&2; exit {rc};;' for n, (rc, err) in respuestas.items())
+    script = tmp_path / "rclone-falso"
+    script.write_text(f'#!/bin/sh\ncase "$2" in\n{casos}\n  *) exit 0;;\nesac\n')
+    script.chmod(0o755)
+    return str(script)
+
+
+# Salida REAL de `rclone lsd T:/<share>` contra filer12-nas1 (clúster, 14-dic-2026); "raro" es inventado
+_NO_EXISTE = ("2026/12/14 15:41:42 NOTICE: Failed to lsd with 2 errors: last error was: couldn't initialize SMB: "
+              "response error: {Network Name Not Found} The specified share name cannot be found on the remote server.")
+RESPUESTAS = {
+    "its": (0, ""),
+    "backup": (0, ""),
+    "DocSign_its": (1, _NO_EXISTE),
+    "images": (1, _NO_EXISTE),
+    "lmb": (1, "2026/12/14 15:41:47 NOTICE: Failed to lsd with 2 errors: last error was: open : permission denied"),
+    "sbo_test_hr": (1, "2026/12/14 15:41:51 NOTICE: Failed to lsd with 2 errors: last error was: couldn't initialize "
+                       "SMB: permission denied"),
+    "raro": (1, "ERROR : algo que no entendemos"),
+}
+
+
+@pytest.mark.parametrize("share, estado", [("its", "ok"), ("backup", "ok"), ("lmb", "denied"), ("sbo_test_hr", "denied"),
+                                           ("DocSign_its", "notfound"), ("images", "notfound"), ("raro", "unknown")])
+def test_comprobar_acceso_clasifica_lo_que_dice_rclone(monkeypatch, tmp_path, share, estado):
+    rclone = _rclone_falso(tmp_path, RESPUESTAS)
+    monkeypatch.setattr(smb, "get_rclone_executable", lambda: rclone)
+    assert smb.comprobar_acceso_share(FILER1, share)[0] == estado
+
+
+def test_el_acceso_se_comprueba_con_el_perfil_del_servidor_por_entorno(monkeypatch, tmp_path):
+    smb.registrar_perfiles_smb(SHARES[:1], CREDENCIALES)
+    visto = {}
+    monkeypatch.setattr(smb, "get_rclone_executable", lambda: "rclone")
+
+    def falso_run(comando, **kw):
+        visto.update(comando=comando, env=kw["env"])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(smb.subprocess, "run", falso_run)
+    smb.comprobar_acceso_share(FILER1, "a")
+    assert visto["comando"][:3] == ["rclone", "lsd", f"{FILER1}:/a"]
+    assert visto["env"][f"RCLONE_CONFIG_{FILER1.upper()}_PASS"] == "obs(clave-falsa-123)"
+    assert "clave-falsa-123" not in " ".join(visto["comando"])
+
+
+def test_un_tiempo_agotado_no_esconde_el_share(monkeypatch):
+    def lento(comando, **kw):
+        raise smb.subprocess.TimeoutExpired(comando, 1)
+    monkeypatch.setattr(smb.subprocess, "run", lento)
+    monkeypatch.setattr(smb, "get_rclone_executable", lambda: "rclone")
+    assert smb.comprobar_acceso_share(FILER1, "its") == ("unknown", "timeout")
+
+
+def test_se_ocultan_los_que_no_se_pueden_abrir_y_se_conservan_los_dudosos(monkeypatch, tmp_path, caplog):
+    rclone = _rclone_falso(tmp_path, RESPUESTAS)          # una sola vez: se ejecuta desde varios hilos a la vez
+    monkeypatch.setattr(smb, "get_rclone_executable", lambda: rclone)
+    shares = [{"name": n, "path": "/" + n, "host": "filer1.sc.irbbarcelona.org"} for n in RESPUESTAS]
+    caplog.set_level("INFO", logger="bifrost.netapp")
+    visibles, ocultos = smb.filtrar_shares_con_acceso(shares, "natalia")
+    assert [s["name"] for s in visibles] == ["its", "backup", "raro"]    # el dudoso se queda
+    assert sorted(ocultos) == [("DocSign_its", "notfound"), ("images", "notfound"), ("lmb", "denied"),
+                               ("sbo_test_hr", "denied")]
+    assert "netapp share lmb: access denied" in caplog.text           # queda en el log para poder revisarlo
+    assert "netapp: 3 of 7 share(s) can be opened" in caplog.text
+
+
+def test_sin_shares_no_se_lanza_nada():
+    assert smb.filtrar_shares_con_acceso([], "natalia") == ([], [])
