@@ -211,7 +211,10 @@ def comprobar_acceso_share(nombre_perfil: str, share: str, timeout: float = _ACC
       "unknown"   cualquier otra cosa (tiempo agotado, error raro): no se sabe, así que no se descarta
     """
     try:
-        r = subprocess.run([get_rclone_executable(), "lsd", f"{nombre_perfil}:/{share}"], env=entorno_para(nombre_perfil),
+        # --retries 1 --low-level-retries 1: rclone repite por defecto lo que falla (unos 4 s por share), y un "no existe"
+        # o un "sin permiso" no cambia al repetirlo.
+        r = subprocess.run([get_rclone_executable(), "lsd", f"{nombre_perfil}:/{share}", "--retries", "1",
+                            "--low-level-retries", "1"], env=entorno_para(nombre_perfil),
                            capture_output=True, text=True, timeout=timeout, **_subprocess_kwargs())
     except subprocess.TimeoutExpired:
         return "unknown", "timeout"

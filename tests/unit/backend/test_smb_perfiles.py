@@ -227,6 +227,7 @@ def test_el_acceso_se_comprueba_con_el_perfil_del_servidor_por_entorno(monkeypat
     monkeypatch.setattr(smb.subprocess, "run", falso_run)
     smb.comprobar_acceso_share(FILER1, "a")
     assert visto["comando"][:3] == ["rclone", "lsd", f"{FILER1}:/a"]
+    assert visto["comando"][3:] == ["--retries", "1", "--low-level-retries", "1"]   # sin reintentos: no cambian el resultado
     assert visto["env"][f"RCLONE_CONFIG_{FILER1.upper()}_PASS"] == "obs(clave-falsa-123)"
     assert "clave-falsa-123" not in " ".join(visto["comando"])
 

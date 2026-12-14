@@ -158,6 +158,7 @@ def main(page: ft.Page):
         "usar_privilegios":      False,
         "credenciales_admin":    None,
         "credenciales_smb":      None,
+        "acceso_comprobado":     False,      # si ya se ha comprobado qué shares de la lista se pueden abrir de verdad
         "shares_sin_acceso":     [],         # [(nombre, "denied" | "notfound")]: los que el proxy lista pero no se pueden abrir
         "netapp_error":          None,       # por qué no se pudo preparar NetApp al entrar (motivo de ProxyError)
         "shares_accesibles":     [],
@@ -306,7 +307,8 @@ def main(page: ft.Page):
         y monte sin volver a pedir la contraseña. Va a la vez que las credenciales de MinIO. Un fallo no impide entrar:
         `netapp_error` guarda el motivo y el botón lo enseña con "Retry" (que sí pedirá la contraseña). Los shares se
         siguen montando uno a uno, cuando el usuario lo pide."""
-        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], shares_sin_acceso=[], grupos_ldap=[])
+        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], shares_sin_acceso=[],
+                     acceso_comprobado=False, grupos_ldap=[])
         try:
             creds_ldap = {"usuario": usuario, "password": contrasena}
             grupos = backend.get_ldap_groups(usuario)
@@ -314,7 +316,6 @@ def main(page: ft.Page):
             shares = backend.obtener_shares_accesibles(grupos, usuario, contrasena, smb["usuario"],
                                                        backend.EXCEPCION_FILERS, False)
             backend.registrar_perfiles_smb(shares, smb)
-            shares, sin_acceso = backend.filtrar_shares_con_acceso(shares, smb["usuario"])
         except backend.ProxyError as ex:
             log.warning("netapp shares: could not be prepared at login (%s)", ex.motivo)
             state["netapp_error"] = ex.motivo
@@ -323,10 +324,11 @@ def main(page: ft.Page):
             log.exception("netapp: could not be prepared at login")
             state["netapp_error"] = "server"
             return
-        state.update(grupos_ldap=grupos, shares_accesibles=shares, shares_sin_acceso=sin_acceso,
-                     credenciales_smb={"usuario": smb["usuario"]})
+        # Aún sin comprobar cuáles se pueden abrir: eso se hace al abrir la lista (go_cifs), con el perfil SMB que ya está
+        # en memoria; así el login no espera a esa comprobación (unos segundos) si NetApp no se usa.
+        state.update(grupos_ldap=grupos, shares_accesibles=shares, credenciales_smb={"usuario": smb["usuario"]})
         _SMB_USERS.add(smb["usuario"])         # para desmontar al cerrar
-        log.info("netapp: %d share(s) ready at login", len(shares))
+        log.info("netapp: %d share(s) ready at login (access not checked yet)", len(shares))
 
     def _volver_al_login() -> None:
         """"Back to login" cierra la sesión: se descartan las credenciales en memoria y, si hay shares de NetApp
@@ -345,6 +347,7 @@ def main(page: ft.Page):
             state["mounts_activos"].clear()
             state["credenciales_smb"] = None
             state["netapp_error"] = None
+            state["acceso_comprobado"] = False
             state["shares_sin_acceso"] = []
             state["shares_accesibles"] = []
             state["usar_privilegios"] = False
@@ -526,6 +529,7 @@ def main(page: ft.Page):
                 state["credenciales_smb"] = {"usuario": state["credenciales_smb"]["usuario"]}   # sin contraseña
                 shares, sin_acceso = backend.filtrar_shares_con_acceso(shares, state["credenciales_smb"]["usuario"])
                 state["netapp_error"]          = None
+                state["acceso_comprobado"]     = True
                 state["shares_sin_acceso"]     = sin_acceso
                 state["shares_accesibles"]     = shares
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
@@ -548,11 +552,35 @@ def main(page: ft.Page):
         backend.safe_thread(page, _bg).start()
 
 
+    def _comprobar_acceso_y_mostrar() -> None:
+        """La lista del proxy no dice qué shares se pueden abrir de verdad (compara nombres de grupo con las ACL del share y
+        no ve los permisos de la carpeta). Se comprueba contra el servidor la primera vez que se abre NetApp, con el perfil
+        SMB que ya está en memoria (no hace falta la contraseña), y el resultado se guarda para las siguientes veces."""
+        state["_cifs_loading"] = True
+        show_loading("Checking which shares you can open...")
+
+        def _bg() -> None:
+            try:
+                visibles, sin_acceso = backend.filtrar_shares_con_acceso(state["shares_accesibles"],
+                                                                         state["credenciales_smb"]["usuario"])
+                state.update(shares_accesibles=visibles, shares_sin_acceso=sin_acceso)
+            except Exception:
+                log.exception("netapp: could not check the access to the shares")   # se enseña la lista tal cual
+            finally:
+                state["acceso_comprobado"] = True        # también si falló: no se reintenta en bucle
+                state["_cifs_loading"] = False
+            backend.ui_call(page, go_cifs)
+
+        backend.safe_thread(page, _bg).start()
+
     def go_cifs() -> None:
         """Navega a la vista de NetApp. Lo normal es que ya esté preparado (se hizo al entrar, con la contraseña recién
         escrita) y abra al instante. Si al entrar no se pudo (el proxy no respondió), enseña el motivo con "Retry", que
-        sí pide la contraseña."""
+        sí pide la contraseña. La primera vez se comprueba cuáles de la lista se pueden abrir de verdad."""
         if state["credenciales_smb"] is not None and not state.get("_cifs_loading"):
+            if not state["acceso_comprobado"]:
+                _comprobar_acceso_y_mostrar()
+                return
             show_screen(_build_shares_content(
                 page,
                 shares=state["shares_accesibles"],
