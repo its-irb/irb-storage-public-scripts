@@ -20,19 +20,20 @@ _MOTIVOS = {"denied": "MinIO did not accept your password", "unreachable": "coul
 
 
 def renovar_todo_y_seguir(page: ft.Page, state: dict, creds: dict, *, show_screen: Callable,
-                          despues: Callable[[], None], en_paralelo: Callable[[str, object], None] | None = None,
-                          mensaje: str = "Getting your MinIO credentials...") -> None:
+                          despues: Callable[[], None],
+                          en_paralelo: Callable[[str, object], None] | None = None) -> None:
     """Pide credenciales de TODOS los servidores con la contraseña recién escrita y la suelta: BIFROST no la guarda
-    (`state["credenciales_ldap"]` se queda solo con el usuario y se saca la contraseña de `creds`). Un servidor que
-    falla no impide entrar: queda sin credenciales y se le pedirá la contraseña la primera vez que se use. Al terminar
-    llama a `despues` y, si algún servidor falló, avisa de cuáles.
+    (`state["credenciales_ldap"]` se queda solo con el usuario y se saca la contraseña de `creds`). Mientras tanto,
+    una pantalla de espera sencilla: el usuario solo necesita saber que se está cargando algo. Un servidor que falla no
+    impide entrar: queda sin credenciales y se le pedirá la contraseña la primera vez que se use. Al terminar llama a
+    `despues` y, si algún servidor falló, avisa de cuáles.
 
     `en_paralelo(usuario, contrasena)` es una tarea más que necesita la contraseña recién escrita (en transfer, la lista de
-    shares de NetApp): se lanza a la vez que las credenciales y `despues` espera a que acabe. Si falla no impide entrar;
-    la tarea apunta ella misma lo que haga falta (p. ej. el motivo) en `state`."""
+    shares de NetApp): se lanza a la vez que las credenciales y `despues` espera a que acabe. Si falla no impide entrar,
+    y ella misma apunta lo que haga falta en `state` (p. ej. el motivo)."""
     usuario, contrasena = creds["usuario"], creds.pop("password", None)
     state["credenciales_ldap"] = {"usuario": usuario}
-    show_screen(build_loading_content(mensaje))
+    show_screen(build_loading_content("Signing you in..."))
 
     def _tarea() -> None:
         try:

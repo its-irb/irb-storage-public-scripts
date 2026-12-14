@@ -281,21 +281,23 @@ def aviso_con_accion(titulo: str, texto: str, boton: str, on_click, *, color: st
     )
 
 
-def build_loading_content(message: str = "Loading...") -> ft.Control:
-    """Pantalla con un indicador de progreso y un texto, centrados."""
+def build_loading_content(message: str = "Loading...", detalle: str = "") -> ft.Control:
+    """Pantalla de espera: el anillo dentro de un cuadro redondeado (el mismo vocabulario que los iconos de estado del resto
+    de pantallas), el qué se está haciendo y, si se da, una línea de detalle."""
+    cuadro = ft.Container(
+        content=ft.ProgressRing(width=26, height=26, stroke_width=3, color=C_PRIMARY),
+        width=64, height=64, bgcolor=tint(C_PRIMARY, 0.13), border_radius=16, alignment=ft.Alignment.CENTER,
+    )
+    textos = [ft.Text(message, size=15, weight=ft.FontWeight.W_500, color=C_TEXT)]
+    if detalle:
+        textos.append(ft.Text(detalle, size=12, color=C_TEXT_DIM, text_align=ft.TextAlign.CENTER))
+    # Un margen fijo y no espaciadores que se expandan: la página hace scroll y, sin alto definido, esos no empujan y el
+    # indicador se quedaba pegado al borde de arriba.
     return ft.Column(
         [
-            ft.Container(expand=True),
-            ft.Column(
-                [
-                    ft.ProgressRing(color=C_PRIMARY, width=48, height=48, stroke_width=4),
-                    ft.Container(height=16),
-                    ft.Text(message, size=14, color=C_TEXT_DIM),
-                ],
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=0,
-            ),
-            ft.Container(expand=True),
+            ft.Container(height=150),
+            ft.Column([cuadro, ft.Container(height=14), *textos], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                      spacing=4),
         ],
         expand=True,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,

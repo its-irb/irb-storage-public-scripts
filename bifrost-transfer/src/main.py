@@ -209,26 +209,8 @@ def main(page: ft.Page):
         body.content = content
         page.update()
 
-    def show_loading(message: str = "Loading..."):
-        show_screen(
-            ft.Column(
-                [
-                    ft.Container(expand=True),
-                    ft.Column(
-                        [
-                            ft.ProgressRing(color=C_PRIMARY, width=48, height=48, stroke_width=4),
-                            ft.Container(height=16),
-                            ft.Text(message, size=14, color=C_TEXT_DIM),
-                        ],
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=0,
-                    ),
-                    ft.Container(expand=True),
-                ],
-                expand=True,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        )
+    def show_loading(message: str = "Loading...", detalle: str = ""):
+        show_screen(build_loading_content(message, detalle))
 
     def go_login(resume: bool = True):
         """Pantalla de login. En web, con `resume` y una sesión guardada del último usuario, rellena el usuario y al
@@ -297,10 +279,8 @@ def main(page: ft.Page):
 
     def _renovar_todo_y_seguir(creds: dict, despues) -> None:
         # En web (OOD) también se prepara NetApp con la contraseña recién escrita: así el botón "NetApp" abre sin pedirla
-        renovar_todo_y_seguir(
-            page, state, creds, show_screen=show_screen, despues=despues,
-            en_paralelo=_precargar_netapp if IS_WEB else None,
-            mensaje="Getting your credentials and NetApp shares..." if IS_WEB else "Getting your MinIO credentials...")
+        renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=despues,
+                              en_paralelo=_precargar_netapp if IS_WEB else None)
 
     def _precargar_netapp(usuario: str, contrasena) -> None:
         """Al entrar: la lista de shares que le corresponden y sus perfiles SMB, para que el botón "NetApp" abra la lista
@@ -557,7 +537,8 @@ def main(page: ft.Page):
         no ve los permisos de la carpeta). Se comprueba contra el servidor la primera vez que se abre NetApp, con el perfil
         SMB que ya está en memoria (no hace falta la contraseña), y el resultado se guarda para las siguientes veces."""
         state["_cifs_loading"] = True
-        show_loading("Checking which shares you can open...")
+        show_loading("Checking which shares you can open...",
+                     "The NetApp list can include shares you have no access to.")
 
         def _bg() -> None:
             try:
