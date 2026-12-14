@@ -140,12 +140,15 @@ def obtener_shares_accesibles(
                 if usar_privilegios and "domain admins" in user_or_group.strip().lower():
                     tiene_acceso = True
                 if tiene_acceso:
-                    resultado.append({
-                        "name": share["name"],
-                        "path": share["path"],
-                        "host": share["svm"]["name"].replace("-svm", "")
-                               + ".sc.irbbarcelona.org",
-                    })
+                    host = share["svm"]["name"].replace("-svm", "") + ".sc.irbbarcelona.org"
+                    resultado.append({"name": share["name"], "path": share["path"], "host": host})
+                    # Por qué está en la lista: el filtro solo mira el nombre del usuario o del grupo de esta entrada,
+                    # no sus permisos ni si permite o niega. Si un share aparece sin que se pueda entrar, esta línea dice
+                    # qué entrada lo dejó pasar y con qué campos (permission, type…).
+                    motivo = ("user" if pnorm == usuario_actual.lower() else "group" if pnorm in grupos_set
+                              else "domain admins")
+                    log.debug("netapp share %s: listed (%s match) host=%s path=%s acl=%s", share["name"], motivo, host,
+                              share["path"], acl)
                     break
     return resultado
 

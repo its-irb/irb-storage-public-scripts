@@ -149,3 +149,33 @@ def test_ya_no_se_usa_umount_a_secas_que_exige_ser_root(monkeypatch, shares_mont
     monkeypatch.setattr(smb, "wait_unmounted", lambda p, seconds=3.0: True)
     smb.desmontar_todos_los_shares("natalia")
     assert ["umount", "-f"] not in [c[:2] for c in llamadas]
+
+
+# ── por qué un share sale en la lista ───────────────────────────────────────
+
+class _Respuesta:
+    def __init__(self, registros):
+        self._r, self.ok, self.status_code, self.text = registros, True, 200, ""
+
+    def json(self):
+        return {"records": self._r}
+
+
+def _share(nombre, acls, svm="filer12-nas1-svm"):
+    return {"name": nombre, "path": f"/{nombre}", "svm": {"name": svm}, "acls": acls}
+
+
+def test_el_log_dice_que_entrada_de_la_acl_dejo_pasar_cada_share(monkeypatch, caplog):
+    registros = [
+        _share("its", [{"user_or_group": r"IRBBARCELONA\its", "permission": "full_control", "type": "windows"}]),
+        _share("lmb", [{"user_or_group": r"IRBBARCELONA\lmb-users", "permission": "no_access", "type": "windows"}]),
+        _share("ajeno", [{"user_or_group": r"IRBBARCELONA\otro-grupo", "permission": "full_control"}]),
+    ]
+    monkeypatch.setattr(smb.requests, "post", lambda *a, **k: _Respuesta(registros))
+    caplog.set_level("DEBUG", logger="bifrost.netapp")
+    shares = smb.obtener_shares_accesibles(["its", "lmb-users"], "natalia", "x", "natalia", [], False)
+    assert [s["name"] for s in shares] == ["its", "lmb"]            # el comportamiento del filtro no cambia
+    texto = caplog.text
+    assert "netapp share its: listed (group match) host=filer12-nas1.sc.irbbarcelona.org path=/its" in texto
+    assert "'permission': 'no_access'" in texto                       # se ve el permiso de la entrada que lo dejó pasar
+    assert "ajeno" not in texto
