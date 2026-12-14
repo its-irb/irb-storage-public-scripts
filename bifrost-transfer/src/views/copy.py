@@ -100,33 +100,18 @@ def _build_copy_content(
         if IS_WEB and on_cifs is not None
         else None
     )
-    # La caducidad que se ve se rehace al renovar sin salir de la pantalla (el aviso de antes de copiar)
-    expiry_slot = ft.Container(content=expiry_chip(backend.get_session_info(perfil_rclone)))
+    # El mismo bloque de servidor (icono, nombre, dirección y caducidad) que en la lista de servidores y en las tarjetas
+    # de mount. La caducidad se repinta al renovar sin salir de la pantalla (el aviso de antes de copiar).
+    servidor = ServerIdentity(perfil_rclone, endpoint, backend.get_session_info(perfil_rclone),
+                              chip_junto_al_nombre=True, endpoint_seleccionable=True, ocupar_ancho=True)
 
     def _refresh_expiry() -> None:
-        expiry_slot.content = expiry_chip(backend.get_session_info(perfil_rclone))
+        servidor.caducidad(backend.get_session_info(perfil_rclone))
         page.update()
 
     server_bar = card(
         ft.Row(
-            [
-                icon_tile(ft.Icons.STORAGE_ROUNDED, C_PRIMARY),
-                ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                ft.Text(perfil_rclone, size=15, weight=ft.FontWeight.W_600, color=C_TEXT),
-                                expiry_slot,
-                            ],
-                            spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Text(endpoint, size=11, color=C_TEXT_DIM, font_family=FONT_MONO,
-                                font_family_fallback=MONO_FALLBACK, selectable=True),
-                    ],
-                    spacing=4, tight=True, expand=True,
-                ),
-                *[b for b in (tags_btn, cifs_btn, renew_btn) if b is not None],
-            ],
+            [servidor.control, *[b for b in (tags_btn, cifs_btn, renew_btn) if b is not None]],
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
@@ -1088,7 +1073,7 @@ def _build_copy_content(
     # ── Layout ────────────────────────────────────────────────────────────
     content = ft.Column(
         [
-            build_header(subtitle=f"Copy & Verify — {perfil_rclone}", IS_WEB=IS_WEB, no_ldap=NO_LDAP, page=page),
+            build_header(subtitle=f"Copy and check — {perfil_rclone}", IS_WEB=IS_WEB, no_ldap=NO_LDAP, page=page),
             ft.Container(
                 content=ft.Column(
                     [

@@ -993,7 +993,7 @@ def _build_tag_manager_content(
 
     content = ft.Column(
         [
-            build_header(subtitle=f"Tag Manager — {perfil_rclone}", IS_WEB=IS_WEB, no_ldap=NO_LDAP, page=page),
+            build_header(subtitle=f"Tag manager — {perfil_rclone}", IS_WEB=IS_WEB, no_ldap=NO_LDAP, page=page),
             ft.Container(
                 content=nav_bar("Back to copy", on_back, usuario=usuario),
                 padding=ft.Padding.only(left=24, right=24, top=0, bottom=8),

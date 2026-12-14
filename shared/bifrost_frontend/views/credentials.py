@@ -297,14 +297,14 @@ def build_credentials_content(
 
     content = ft.Column(
         [
-            build_header(subtitle="MinIO credentials — " + ("Auto renewal" if automatic else "Renewal"),
+            build_header(subtitle=f"Renew credentials — {perfil_rclone}",
                          IS_WEB=is_web, no_ldap=no_ldap, page=page),
             ft.Container(
                 content=ft.Column(
                     [
                         nav_row,
                         ft.Container(height=12),
-                        section_title(f"STS {'AUTO-RENEWAL' if automatic else 'RENEWAL'} — {perfil_rclone.upper()}"),
+                        section_title(f"RENEW CREDENTIALS — {perfil_rclone.upper()}"),
                         ft.Container(height=12),
                         card(
                             ft.Column(

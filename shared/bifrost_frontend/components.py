@@ -119,18 +119,70 @@ def expiry_label(session) -> tuple[str, str]:
     return f"Credentials expire in {session.remaining_text()}", color
 
 
+class ChipCaducidad:
+    """Etiqueta con la llave y la caducidad de las credenciales (ver `expiry_label`) que se puede repintar sin rehacerla.
+    `control` es lo que se coloca en la pantalla; `actualizar(session)` cambia texto y color (el que llama hace
+    `page.update()`)."""
+
+    def __init__(self, session=None) -> None:
+        self._icono = ft.Icon(ft.Icons.KEY, size=13)
+        self._texto = ft.Text("", size=11, weight=ft.FontWeight.W_600)
+        self.control = ft.Container(
+            content=ft.Row([self._icono, self._texto], spacing=6, tight=True),
+            border_radius=20,
+            padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+            tooltip="MinIO credentials for this server",
+        )
+        self.actualizar(session)
+
+    def actualizar(self, session) -> None:
+        texto, color = expiry_label(session)
+        self._texto.value = texto
+        self._texto.color = self._icono.color = color
+        self.control.bgcolor = tint(color, 0.13)
+        self.control.border = ft.Border.all(1, tint(color, 0.33))
+
+
 def expiry_chip(session) -> ft.Container:
     """Etiqueta con la llave y la caducidad de las credenciales (ver `expiry_label`)."""
-    text, color = expiry_label(session)
-    return ft.Container(
-        content=ft.Row([ft.Icon(ft.Icons.KEY, size=13, color=color),
-                        ft.Text(text, size=11, color=color, weight=ft.FontWeight.W_600)], spacing=6, tight=True),
-        bgcolor=tint(color, 0.13),
-        border=ft.Border.all(1, tint(color, 0.33)),
-        border_radius=20,
-        padding=ft.Padding.symmetric(horizontal=10, vertical=5),
-        tooltip="MinIO credentials for this server",
-    )
+    return ChipCaducidad(session).control
+
+
+class ServerIdentity:
+    """Un servidor MinIO: cuadro de icono, nombre, dirección y caducidad de sus credenciales.
+
+    Lo usan las tres pantallas que enseñan un servidor (la lista de transfer, las tarjetas de mount y la barra de la
+    pantalla de copia) para que se vean igual; cada una añade debajo o al lado lo suyo (elegir, montar, renovar).
+    `chip_junto_al_nombre`: la caducidad al lado del nombre (barra con botones a la derecha) en vez de al final de la fila.
+    `ocupar_ancho`: para colocarlo dentro de otra fila y que se quede con el ancho que sobra."""
+
+    def __init__(self, nombre: str, endpoint: str, session=None, *, chip_junto_al_nombre: bool = False,
+                 endpoint_seleccionable: bool = False, ocupar_ancho: bool = False) -> None:
+        self.tile = icon_tile(ft.Icons.STORAGE_ROUNDED, C_PRIMARY)
+        self.chip = ChipCaducidad(session)
+        nombre_txt = ft.Text(nombre, size=15, weight=ft.FontWeight.W_600, color=C_TEXT)
+        endpoint_txt = ft.Text(endpoint, size=11, color=C_TEXT_DIM, font_family=FONT_MONO,
+                               font_family_fallback=MONO_FALLBACK, selectable=endpoint_seleccionable)
+        if chip_junto_al_nombre:
+            texto = ft.Column(
+                [ft.Row([nombre_txt, self.chip.control], spacing=12, wrap=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER), endpoint_txt],
+                spacing=4, tight=True, expand=True)
+            elementos = [self.tile, texto]
+        else:
+            texto = ft.Column([nombre_txt, endpoint_txt], spacing=3, tight=True, expand=True)
+            elementos = [self.tile, texto, self.chip.control]
+        self.control = ft.Row(elementos, spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                              expand=ocupar_ancho)
+
+    def caducidad(self, session) -> None:
+        """Repinta la caducidad (tras renovar)."""
+        self.chip.actualizar(session)
+
+    def resaltar(self, color: str) -> None:
+        """Pinta el cuadro del icono con `color` (elegido, montado, apagado…)."""
+        self.tile.bgcolor = tint(color, 0.13)
+        self.tile.content.color = color
 
 
 @ft.control

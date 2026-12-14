@@ -298,7 +298,7 @@ def build_servers_content(
 
     return ft.Column(
         [
-            build_header(no_ldap=NO_LDAP, subtitle="Mount — MinIO servers", page=page),
+            build_header(no_ldap=NO_LDAP, subtitle="MinIO servers", page=page),
             ft.Container(
                 content=ft.Column(
                     [

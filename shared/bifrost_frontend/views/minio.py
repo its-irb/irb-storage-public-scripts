@@ -7,8 +7,8 @@ from typing import Callable
 import flet as ft
 from bifrost_backend import backend
 
-from ..components import btn_primary, build_header, expiry_chip, icon_tile, nav_bar, section_title
-from ..theme import C_BORDER, C_PRIMARY, C_SURFACE, C_TEXT, C_TEXT_DIM, FONT_MONO, MONO_FALLBACK, tint
+from ..components import ServerIdentity, btn_primary, build_header, nav_bar, section_title
+from ..theme import C_BORDER, C_PRIMARY, C_SURFACE, C_TEXT_DIM, tint
 
 
 def build_minio_content(
@@ -26,14 +26,13 @@ def build_minio_content(
     selected = {"current": servers[0]}
 
     server_cards: dict[str, ft.Container] = {}
-    tiles: dict[str, ft.Container] = {}
+    identidades: dict[str, ServerIdentity] = {}
 
     def _paint(srv: str) -> None:
         is_sel = srv == selected["current"]
         server_cards[srv].bgcolor = tint(C_PRIMARY, 0.06) if is_sel else C_SURFACE
         server_cards[srv].border  = ft.Border.all(1, C_PRIMARY if is_sel else C_BORDER)
-        tiles[srv].bgcolor = tint(C_PRIMARY if is_sel else C_TEXT_DIM, 0.13)
-        tiles[srv].content.color = C_PRIMARY if is_sel else C_TEXT_DIM
+        identidades[srv].resaltar(C_PRIMARY if is_sel else C_TEXT_DIM)
 
     def _update_card_styles():
         for srv in server_cards:
@@ -54,22 +53,11 @@ def build_minio_content(
 
     def make_server_card(srv_name: str) -> ft.GestureDetector:
         info = backend.MINIO_SERVERS[srv_name]["IRB"]
-        tiles[srv_name] = icon_tile(ft.Icons.STORAGE_ROUNDED, C_PRIMARY)
+        identidades[srv_name] = ServerIdentity(srv_name, info["endpoint"], backend.get_session_info(info["profile"]),
+                                               ocupar_ancho=True)
         c = ft.Container(
             content=ft.Row(
-                [
-                    ft.Radio(value=srv_name, active_color=C_PRIMARY),
-                    tiles[srv_name],
-                    ft.Column(
-                        [
-                            ft.Text(srv_name, size=15, weight=ft.FontWeight.W_600, color=C_TEXT),
-                            ft.Text(info["endpoint"], size=11, color=C_TEXT_DIM, font_family=FONT_MONO,
-                                    font_family_fallback=MONO_FALLBACK),
-                        ],
-                        spacing=3, tight=True, expand=True,
-                    ),
-                    expiry_chip(backend.get_session_info(info["profile"])),
-                ],
+                [ft.Radio(value=srv_name, active_color=C_PRIMARY), identidades[srv_name].control],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=14,
             ),
@@ -98,7 +86,7 @@ def build_minio_content(
 
     content = ft.Column(
         [
-            build_header(subtitle="MinIO Server", IS_WEB=is_web, no_ldap=no_ldap, page=page),
+            build_header(subtitle="MinIO servers", IS_WEB=is_web, no_ldap=no_ldap, page=page),
             ft.Container(
                 content=ft.Column(
                     [

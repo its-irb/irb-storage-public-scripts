@@ -24,12 +24,7 @@ class ServerCard:
         self._mounted = False
         self._hovered = False
 
-        self._expiry_icon = ft.Icon(ft.Icons.KEY, size=13)
-        self._expiry = ft.Text("", size=11, weight=ft.FontWeight.W_600)
-        self._expiry_box = ft.Container(content=ft.Row([self._expiry_icon, self._expiry], spacing=6, tight=True),
-                                        border_radius=20, padding=ft.Padding.symmetric(horizontal=10, vertical=5),
-                                        tooltip="MinIO credentials for this server")
-        self._tile = icon_tile(ft.Icons.STORAGE_ROUNDED, C_PRIMARY)
+        self._ident = ServerIdentity(name, endpoint, endpoint_seleccionable=True)   # icono, nombre, dirección y caducidad
         self._progress = ft.ProgressRing(width=14, height=14, stroke_width=2, color=C_PRIMARY, visible=False)
         self._dot = ft.Icon(ft.Icons.CIRCLE, size=10)
         self._state = ft.Text("", size=12, selectable=True, font_family=FONT_MONO, font_family_fallback=MONO_FALLBACK,
@@ -46,22 +41,7 @@ class ServerCard:
         self._box = ft.Container(
             content=ft.Column(
                 [
-                    ft.Row(
-                        [
-                            self._tile,
-                            ft.Column(
-                                [
-                                    ft.Text(name, size=15, weight=ft.FontWeight.W_600, color=C_TEXT),
-                                    ft.Text(endpoint, size=11, color=C_TEXT_DIM, font_family=FONT_MONO,
-                                            font_family_fallback=MONO_FALLBACK, selectable=True),
-                                ],
-                                spacing=3, tight=True, expand=True,
-                            ),
-                            self._expiry_box,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=14,
-                    ),
+                    self._ident.control,
                     ft.Container(height=1, bgcolor=C_BORDER),
                     ft.Row(
                         [
@@ -97,10 +77,7 @@ class ServerCard:
         estado ("Mounting...", "Mounted!"). `busy`: montando o desmontando; los botones se desactivan.
         `mount_restante`: lo que queda a las credenciales con las que se lanzó este montaje (None: no se sabe)."""
         mounted = self._mounted = mount_point is not None
-        self._expiry.value, expiry_color = expiry_label(session)
-        self._expiry.color = self._expiry_icon.color = expiry_color
-        self._expiry_box.bgcolor = tint(expiry_color, 0.13)
-        self._expiry_box.border = ft.Border.all(1, tint(expiry_color, 0.33))
+        self._ident.caducidad(session)
 
         if status:
             self._state.value, self._state.color = status, status_color
@@ -135,9 +112,7 @@ class ServerCard:
         for button in (self._mount_btn, self._unmount_btn, self._renew_btn, self._remount_btn, self._remount_main):
             button.disabled = busy
 
-        color = C_ACCENT if mounted else C_PRIMARY
-        self._tile.bgcolor = tint(color, 0.13)
-        self._tile.content.color = color
+        self._ident.resaltar(C_ACCENT if mounted else C_PRIMARY)
         self._paint_border()
 
     def _paint_border(self) -> None:
