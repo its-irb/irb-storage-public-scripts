@@ -159,7 +159,9 @@ def main(page: ft.Page):
         "credenciales_admin":    None,
         "credenciales_smb":      None,
         "acceso_comprobado":     False,      # si ya se ha comprobado qué shares de la lista se pueden abrir de verdad
-        "shares_sin_acceso":     [],         # [(nombre, "denied" | "notfound")]: los que el proxy lista pero no se pueden abrir
+        "netapp_cargando":       False,      # la lista de NetApp se está pidiendo (en segundo plano, tras el login)
+        "_al_terminar_netapp":   None,       # qué hacer cuando acabe, si alguien la está esperando en pantalla
+        "_carga":                None,       # la CargaInicial de la entrada en curso
         "netapp_error":          None,       # por qué no se pudo preparar NetApp al entrar (motivo de ProxyError)
         "shares_accesibles":     [],
         "mounts_activos":        [],
@@ -272,22 +274,42 @@ def main(page: ft.Page):
         _renovar_todo_y_seguir(creds, _go_credentials_or_copy)
 
     def on_login_success(creds: dict):
+        """Pasa directamente a la pantalla de servidores, que sale bloqueada hasta que se han pedido las credenciales de
+        todos. En web (OOD) se prepara además la lista de NetApp con la contraseña recién escrita, pero esa NO bloquea: no
+        hace falta para elegir servidor, y si el usuario entra en "NetApp" antes de que acabe, ve su indicador de carga."""
         previo = (state["credenciales_ldap"] or {}).get("usuario")
         if previo and previo != creds["usuario"]:
             backend.olvidar_credenciales()      # las credenciales en memoria eran del usuario anterior
-        _renovar_todo_y_seguir(creds, go_minio)
+        state["credenciales_ldap"] = {"usuario": creds["usuario"]}
+        carga = state["_carga"] = CargaInicial()
+        if IS_WEB:
+            state["netapp_cargando"] = True      # antes de lanzar la tarea: así "NetApp" nunca pide la contraseña de nuevo
+        go_minio(carga)
+        iniciar_carga(page, state, creds, carga, en_paralelo=_precargar_netapp if IS_WEB else None)
 
     def _renovar_todo_y_seguir(creds: dict, despues) -> None:
-        # En web (OOD) también se prepara NetApp con la contraseña recién escrita: así el botón "NetApp" abre sin pedirla
+        # Al restaurar una sesión web no hay pantalla de servidores que enseñar: espera sencilla y directo a la copia
+        if IS_WEB:
+            state["netapp_cargando"] = True
         renovar_todo_y_seguir(page, state, creds, show_screen=show_screen, despues=despues,
                               en_paralelo=_precargar_netapp if IS_WEB else None)
 
     def _precargar_netapp(usuario: str, contrasena) -> None:
-        """Al entrar: la lista de shares que le corresponden y sus perfiles SMB, para que el botón "NetApp" abra la lista
-        y monte sin volver a pedir la contraseña. Va a la vez que las credenciales de MinIO. Un fallo no impide entrar:
-        `netapp_error` guarda el motivo y el botón lo enseña con "Retry" (que sí pedirá la contraseña). Los shares se
-        siguen montando uno a uno, cuando el usuario lo pide."""
-        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[], shares_sin_acceso=[],
+        """Al entrar, en segundo plano y a la vez que las credenciales de MinIO: ver `_preparar_netapp`. Al acabar, avisa a
+        quien esté esperando la lista en pantalla (el botón "NetApp" pulsado antes de tiempo)."""
+        try:
+            _preparar_netapp(usuario, contrasena)
+        finally:
+            state["netapp_cargando"] = False
+            avisar, state["_al_terminar_netapp"] = state.get("_al_terminar_netapp"), None
+            if avisar:
+                backend.ui_call(page, avisar)
+
+    def _preparar_netapp(usuario: str, contrasena) -> None:
+        """La lista de shares que le corresponden y sus perfiles SMB, para que el botón "NetApp" abra la lista y monte sin
+        volver a pedir la contraseña. Un fallo no impide entrar: `netapp_error` guarda el motivo y el botón lo enseña con
+        "Retry" (que sí pedirá la contraseña). Los shares se siguen montando uno a uno, cuando el usuario lo pide."""
+        state.update(netapp_error=None, credenciales_smb=None, shares_accesibles=[],
                      acceso_comprobado=False, grupos_ldap=[])
         try:
             creds_ldap = {"usuario": usuario, "password": contrasena}
@@ -328,7 +350,10 @@ def main(page: ft.Page):
             state["credenciales_smb"] = None
             state["netapp_error"] = None
             state["acceso_comprobado"] = False
-            state["shares_sin_acceso"] = []
+            state["netapp_cargando"] = False
+            state["_al_terminar_netapp"] = None
+            if state.get("_carga"):
+                state["_carga"].cancelar()          # lo que llegue después ya no toca ninguna pantalla
             state["shares_accesibles"] = []
             state["usar_privilegios"] = False
             state["credenciales_admin"] = None
@@ -366,11 +391,11 @@ def main(page: ft.Page):
                     actions=[btn_secondary("Cancel", on_click=lambda e: page.pop_dialog()),
                              btn_primary("Unmount and go back", on_click=_confirmar)])
 
-    def go_minio():
+    def go_minio(carga=None):
         show_screen(build_minio_content(page, on_continue=on_minio_selected,
                                         no_ldap=NO_LDAP, is_web=IS_WEB,
                                         on_back=_volver_al_login,
-                                        usuario=state["credenciales_ldap"]["usuario"]))
+                                        usuario=state["credenciales_ldap"]["usuario"], carga=carga))
 
     def on_minio_selected(eleccion: dict):
         log.info("server selected: %s (%s)", eleccion["servidor"], eleccion["endpoint"])
@@ -507,10 +532,9 @@ def main(page: ft.Page):
                         page, "NetApp", "Could not prepare the credentials for the NetApp shares.", C_ERROR))
                     return
                 state["credenciales_smb"] = {"usuario": state["credenciales_smb"]["usuario"]}   # sin contraseña
-                shares, sin_acceso = backend.filtrar_shares_con_acceso(shares, state["credenciales_smb"]["usuario"])
+                shares, _ = backend.filtrar_shares_con_acceso(shares, state["credenciales_smb"]["usuario"])
                 state["netapp_error"]          = None
                 state["acceso_comprobado"]     = True
-                state["shares_sin_acceso"]     = sin_acceso
                 state["shares_accesibles"]     = shares
                 _SMB_USERS.add(state["credenciales_smb"]["usuario"])   # para desmontar al cerrar
 
@@ -523,7 +547,6 @@ def main(page: ft.Page):
                         grupos_ldap=state["grupos_ldap"],
                         on_back=go_copy,
                         on_admin_activated=on_admin_activated,
-                        sin_acceso=state["shares_sin_acceso"],
                     ))
                 backend.ui_call(page, _show)
             finally:
@@ -535,29 +558,56 @@ def main(page: ft.Page):
     def _comprobar_acceso_y_mostrar() -> None:
         """La lista del proxy no dice qué shares se pueden abrir de verdad (compara nombres de grupo con las ACL del share y
         no ve los permisos de la carpeta). Se comprueba contra el servidor la primera vez que se abre NetApp, con el perfil
-        SMB que ya está en memoria (no hace falta la contraseña), y el resultado se guarda para las siguientes veces."""
+        SMB que ya está en memoria (no hace falta la contraseña), y el resultado se guarda para las siguientes veces.
+
+        La pantalla sale al momento, con la cabecera y el "Back to copy", y solo la lista muestra que se está cargando. Los
+        que no se pueden abrir no se enseñan: quedan en el log (`netapp share X: access …`)."""
         state["_cifs_loading"] = True
-        show_loading("Checking which shares you can open...",
-                     "The NetApp list can include shares you have no access to.")
+        state["_cifs_cancelado"] = False
+        show_screen(_build_shares_content(
+            page,
+            shares=state["shares_accesibles"],
+            usuario_actual=state["credenciales_smb"]["usuario"],
+            mounts_activos=state["mounts_activos"],
+            grupos_ldap=state["grupos_ldap"],
+            on_back=lambda: (state.update(_cifs_cancelado=True), go_copy()),   # si sale antes, no se le trae de vuelta
+            on_admin_activated=on_admin_activated,
+            cargando="Checking which shares you can open...",
+        ))
 
         def _bg() -> None:
             try:
-                visibles, sin_acceso = backend.filtrar_shares_con_acceso(state["shares_accesibles"],
-                                                                         state["credenciales_smb"]["usuario"])
-                state.update(shares_accesibles=visibles, shares_sin_acceso=sin_acceso)
+                visibles, _ = backend.filtrar_shares_con_acceso(state["shares_accesibles"],
+                                                                state["credenciales_smb"]["usuario"])
+                state["shares_accesibles"] = visibles
             except Exception:
                 log.exception("netapp: could not check the access to the shares")   # se enseña la lista tal cual
             finally:
                 state["acceso_comprobado"] = True        # también si falló: no se reintenta en bucle
                 state["_cifs_loading"] = False
-            backend.ui_call(page, go_cifs)
+            if not state["_cifs_cancelado"]:
+                backend.ui_call(page, go_cifs)
 
         backend.safe_thread(page, _bg).start()
+
+    def _esperar_netapp() -> None:
+        """Se ha pulsado "NetApp" antes de que acabe de pedirse la lista: sale la pantalla con su indicador de carga y, al
+        terminar, entra sola (con la lista o con el error y su "Retry"). Si el usuario sale antes, no se le trae de vuelta."""
+        state["_al_terminar_netapp"] = go_cifs
+        show_screen(_build_shares_content(
+            page, shares=[], usuario_actual=state["credenciales_ldap"]["usuario"],
+            mounts_activos=state["mounts_activos"], grupos_ldap=[],
+            on_back=lambda: (state.update(_al_terminar_netapp=None), go_copy()),
+            on_admin_activated=on_admin_activated, cargando="Loading your NetApp shares...",
+        ))
 
     def go_cifs() -> None:
         """Navega a la vista de NetApp. Lo normal es que ya esté preparado (se hizo al entrar, con la contraseña recién
         escrita) y abra al instante. Si al entrar no se pudo (el proxy no respondió), enseña el motivo con "Retry", que
         sí pide la contraseña. La primera vez se comprueba cuáles de la lista se pueden abrir de verdad."""
+        if state.get("netapp_cargando"):
+            _esperar_netapp()               # la lista aún se está pidiendo (tras el login): se ve su indicador de carga
+            return
         if state["credenciales_smb"] is not None and not state.get("_cifs_loading"):
             if not state["acceso_comprobado"]:
                 _comprobar_acceso_y_mostrar()
@@ -570,7 +620,6 @@ def main(page: ft.Page):
                 grupos_ldap=state["grupos_ldap"],
                 on_back=go_copy,
                 on_admin_activated=on_admin_activated,
-                sin_acceso=state["shares_sin_acceso"],
             ))
             return
         if state.get("netapp_error") and not state.get("_cifs_loading"):

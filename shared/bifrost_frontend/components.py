@@ -121,11 +121,11 @@ def expiry_label(session) -> tuple[str, str]:
 
 class ChipCaducidad:
     """Etiqueta con la llave y la caducidad de las credenciales (ver `expiry_label`) que se puede repintar sin rehacerla.
-    `control` es lo que se coloca en la pantalla; `actualizar(session)` cambia texto y color (el que llama hace
-    `page.update()`)."""
+    `control` es lo que se coloca en la pantalla. Estados: `actualizar(session)` (la caducidad), `cargando()` (se están
+    pidiendo) y `fallo(texto)` (no se pudieron pedir); el que llama hace `page.update()`."""
 
     def __init__(self, session=None) -> None:
-        self._icono = ft.Icon(ft.Icons.KEY, size=13)
+        self._icono = ft.Container(width=14, height=14, alignment=ft.Alignment.CENTER)
         self._texto = ft.Text("", size=11, weight=ft.FontWeight.W_600)
         self.control = ft.Container(
             content=ft.Row([self._icono, self._texto], spacing=6, tight=True),
@@ -135,12 +135,23 @@ class ChipCaducidad:
         )
         self.actualizar(session)
 
-    def actualizar(self, session) -> None:
-        texto, color = expiry_label(session)
+    def _pintar(self, texto: str, color: str, icono: ft.Control) -> None:
+        self._icono.content = icono
         self._texto.value = texto
-        self._texto.color = self._icono.color = color
+        self._texto.color = color
         self.control.bgcolor = tint(color, 0.13)
         self.control.border = ft.Border.all(1, tint(color, 0.33))
+
+    def actualizar(self, session) -> None:
+        texto, color = expiry_label(session)
+        self._pintar(texto, color, ft.Icon(ft.Icons.KEY, size=13, color=color))
+
+    def cargando(self, texto: str = "Getting credentials...") -> None:
+        self._pintar(texto, C_PRIMARY, ft.ProgressRing(width=12, height=12, stroke_width=2, color=C_PRIMARY))
+
+    def fallo(self, texto: str) -> None:
+        """No se pudieron pedir: ámbar, porque no impide seguir (se pedirá la contraseña al usar el servidor)."""
+        self._pintar(texto, C_WARNING, ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=13, color=C_WARNING))
 
 
 def expiry_chip(session) -> ft.Container:
@@ -178,6 +189,14 @@ class ServerIdentity:
     def caducidad(self, session) -> None:
         """Repinta la caducidad (tras renovar)."""
         self.chip.actualizar(session)
+
+    def cargando(self) -> None:
+        """Las credenciales se están pidiendo."""
+        self.chip.cargando()
+
+    def fallo(self, texto: str) -> None:
+        """Las credenciales no se pudieron pedir."""
+        self.chip.fallo(texto)
 
     def resaltar(self, color: str) -> None:
         """Pinta el cuadro del icono con `color` (elegido, montado, apagado…)."""

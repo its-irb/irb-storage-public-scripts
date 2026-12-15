@@ -71,13 +71,20 @@ class ServerCard:
                                           mouse_cursor=ft.MouseCursor.CLICK)
 
     def show(self, *, mount_point: str | None, session, status: str = "", status_color: str = C_TEXT_DIM,
-             busy: bool = False, mount_restante: timedelta | None = None) -> None:
+             busy: bool = False, mount_restante: timedelta | None = None, cargando_credenciales: bool = False,
+             fallo: str = "") -> None:
         """Pinta el estado. `mount_point`: dónde está montado (None si no lo está). `session`: el `SessionInfo` del
         perfil (`backend.get_session_info`), o None si no tiene credenciales. `status`: un texto en lugar del
         estado ("Mounting...", "Mounted!"). `busy`: montando o desmontando; los botones se desactivan.
-        `mount_restante`: lo que queda a las credenciales con las que se lanzó este montaje (None: no se sabe)."""
+        `mount_restante`: lo que queda a las credenciales con las que se lanzó este montaje (None: no se sabe).
+        `cargando_credenciales`: se están pidiendo (al entrar): la etiqueta lo dice. `fallo`: por qué no se pudieron pedir."""
         mounted = self._mounted = mount_point is not None
-        self._ident.caducidad(session)
+        if cargando_credenciales:
+            self._ident.cargando()
+        elif fallo and session is None:
+            self._ident.fallo(fallo)
+        else:
+            self._ident.caducidad(session)
 
         if status:
             self._state.value, self._state.color = status, status_color

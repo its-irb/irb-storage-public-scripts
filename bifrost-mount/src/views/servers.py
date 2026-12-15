@@ -13,6 +13,7 @@ import flet as ft
 from bifrost_backend import backend
 from bifrost_backend.common.constants import NO_LDAP, STS_MARGEN_MONTAJE_DIAS
 from bifrost_frontend.frontend import *
+from bifrost_frontend.views.entrada import MOTIVO_CORTO
 from bifrost_frontend.views.margen import FALLOS_RENOVACION
 
 from views.server_card import ServerCard
@@ -28,6 +29,7 @@ def build_servers_content(
     on_credentials: Callable[[str, int | None], None],
     on_back: Callable[[], None],
     mount_on_load: str | None = None,
+    carga: CargaInicial | None = None,
 ) -> ft.Control:
     """Una tarjeta por servidor de `MINIO_SERVERS`, con su estado leído del backend (no se guarda aparte).
 
@@ -35,10 +37,16 @@ def build_servers_content(
     antes de montar (al volver, `main` pasa `mount_on_load=servidor` y se monta); con días, la renovación a mano.
     `on_back()` vuelve al login. "Back to login" cierra la sesión: si hay algo montado, avisa y lo desmonta antes de
     salir (si se confirma), y descarta las credenciales en memoria.
+
+    Con `carga`, la pantalla sale nada más entrar y las tarjetas se quedan sin poder usarse hasta que acaban de pedirse
+    las credenciales de todos los servidores; mientras, la etiqueta de cada una lo dice y pasa a su caducidad (o a por qué
+    falló) según va llegando.
     """
     servers = {srv: cfg["IRB"] for srv, cfg in backend.MINIO_SERVERS.items()}
     mount_points: dict[str, str | None] = dict.fromkeys(servers)   # dónde está montado cada uno (None: no lo está)
     busy: set[str] = set(servers)                                    # montando, desmontando o comprobando
+    pendientes = {"v": carga is not None}                            # las credenciales de entrada aún se están pidiendo
+    resueltos: dict[str, str] = {}                                   # servidor → resultado, según va llegando
     cards: dict[str, ServerCard] = {}
 
     def _profile(srv: str) -> str:
@@ -46,8 +54,12 @@ def build_servers_content(
 
     # ── Pintar (solo desde el hilo de la UI) ──────────────────────────────
     def _show(srv: str, status: str = "", color: str = C_TEXT_DIM) -> None:
+        resultado = resueltos.get(srv)
         cards[srv].show(mount_point=mount_points[srv], session=backend.get_session_info(_profile(srv)),
-                        status=status, status_color=color, busy=srv in busy, mount_restante=_restante_del_montaje(srv))
+                        status=status, status_color=color, busy=srv in busy or pendientes["v"],
+                        mount_restante=_restante_del_montaje(srv),
+                        cargando_credenciales=pendientes["v"] and srv not in resueltos,
+                        fallo=MOTIVO_CORTO.get(resultado, resultado) if resultado and resultado != "ok" else "")
         page.update()
 
     def _restante_del_montaje(srv: str):
@@ -121,7 +133,7 @@ def build_servers_content(
 
     def mount(srv: str) -> None:
         """Monta el servidor, o abre su carpeta si ya está montado. Antes, renueva las credenciales si hace falta."""
-        if srv in busy:
+        if srv in busy or pendientes["v"]:
             return
         mount_point = mount_points[srv]
         if mount_point and backend.is_mounted(mount_point):
@@ -172,7 +184,7 @@ def build_servers_content(
         threading.Timer(3, lambda: backend.ui_call(page, _clear_status)).start()
 
     def unmount(srv: str) -> None:
-        if srv in busy:
+        if srv in busy or pendientes["v"]:
             return
         _start(srv, "Unmounting...")
 
@@ -197,7 +209,7 @@ def build_servers_content(
     def remontar(srv: str) -> None:
         """Renueva las credenciales de `srv` y vuelve a montarlo: un montaje se queda con las credenciales que tenía al
         montarse y muere cuando caducan, así que no basta con renovarlas."""
-        if srv in busy:
+        if srv in busy or pendientes["v"]:
             return
         pedir_contrasena(
             page, usuario=usuario, no_ldap=NO_LDAP, title=f"Remount {srv}",
@@ -239,6 +251,8 @@ def build_servers_content(
         backend.safe_thread(page, _do).start()
 
     def renew(srv: str) -> None:
+        if pendientes["v"]:                  # las credenciales de entrada aún se están pidiendo
+            return
         show_renew_dialog(page, perfil=_profile(srv), usuario=usuario, on_renew=lambda dias: on_credentials(srv, dias))
 
     def _vigilar_caducidad() -> None:
@@ -292,7 +306,19 @@ def build_servers_content(
                                 on_unmount=lambda s=srv: unmount(s), on_renew=lambda s=srv: renew(s),
                                 on_remount=lambda s=srv: remontar(s))
         cards[srv].show(mount_point=None, session=backend.get_session_info(_profile(srv)), status="Checking...",
-                        busy=True)
+                        busy=True, cargando_credenciales=carga is not None)
+
+    def _al_llegar(srv: str, resultado: str) -> None:
+        resueltos[srv] = resultado
+        _show(srv)
+
+    def _al_terminar() -> None:
+        pendientes["v"] = False                     # acabaron todos: los botones se activan
+        for s in servers:
+            _show(s)
+
+    if carga is not None:
+        carga.vincular(_al_llegar, _al_terminar)
     backend.safe_thread(page, _load).start()
     _vigilar_caducidad()
 

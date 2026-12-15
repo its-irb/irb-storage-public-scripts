@@ -9,6 +9,7 @@ from bifrost_backend import backend
 
 from ..components import ServerIdentity, btn_primary, build_header, nav_bar, section_title
 from ..theme import C_BORDER, C_PRIMARY, C_SURFACE, C_TEXT_DIM, tint
+from .entrada import MOTIVO_CORTO, CargaInicial
 
 
 def build_minio_content(
@@ -19,14 +20,21 @@ def build_minio_content(
     is_web: bool = False,
     on_back: Callable | None = None,
     usuario: str | None = None,
+    carga: CargaInicial | None = None,
 ) -> ft.Control:
     """Una tarjeta por servidor, con la caducidad de sus credenciales. Clic = elegir, doble clic = continuar.
-    `on_back()` vuelve al login; `usuario` se muestra arriba a la derecha."""
+    `on_back()` vuelve al login; `usuario` se muestra arriba a la derecha.
+
+    Con `carga`, la pantalla sale nada más entrar y se queda bloqueada (tarjetas apagadas, sin elegir ni continuar) hasta
+    que acaban de pedirse las credenciales de todos los servidores; mientras, la etiqueta de cada tarjeta lo dice y
+    pasa a su caducidad (o a por qué falló) según va llegando."""
     servers  = list(backend.MINIO_SERVERS.keys())
     selected = {"current": servers[0]}
+    habilitado = {"v": carga is None}
 
     server_cards: dict[str, ft.Container] = {}
     identidades: dict[str, ServerIdentity] = {}
+    radios: list[ft.Radio] = []
 
     def _paint(srv: str) -> None:
         is_sel = srv == selected["current"]
@@ -40,6 +48,8 @@ def build_minio_content(
         page.update()
 
     def on_radio_change_and_select(srv_name: str):
+        if not habilitado["v"]:
+            return
         rg.value = srv_name
         selected["current"] = srv_name
         _update_card_styles()
@@ -55,12 +65,17 @@ def build_minio_content(
         info = backend.MINIO_SERVERS[srv_name]["IRB"]
         identidades[srv_name] = ServerIdentity(srv_name, info["endpoint"], backend.get_session_info(info["profile"]),
                                                ocupar_ancho=True)
+        if carga is not None:
+            identidades[srv_name].cargando()
+        radio = ft.Radio(value=srv_name, active_color=C_PRIMARY, disabled=not habilitado["v"])
+        radios.append(radio)
         c = ft.Container(
             content=ft.Row(
-                [ft.Radio(value=srv_name, active_color=C_PRIMARY), identidades[srv_name].control],
+                [radio, identidades[srv_name].control],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=14,
             ),
+            opacity=1 if habilitado["v"] else 0.55,
             border_radius=10,
             padding=ft.Padding.only(left=8, right=18, top=14, bottom=14),
         )
@@ -69,7 +84,7 @@ def build_minio_content(
         return ft.GestureDetector(
             content=c,
             on_tap=lambda e, s=srv_name: on_radio_change_and_select(s),
-            on_double_tap=lambda e, s=srv_name: on_continue(_eleccion(s)),
+            on_double_tap=lambda e, s=srv_name: on_continue(_eleccion(s)) if habilitado["v"] else None,
             mouse_cursor=ft.MouseCursor.CLICK,
         )
 
@@ -79,10 +94,36 @@ def build_minio_content(
     )
 
     def on_radio_change(e):
+        if not habilitado["v"]:
+            return
         selected["current"] = rg.value
         _update_card_styles()
 
     rg.on_change = on_radio_change
+
+    continuar_btn = btn_primary("Continue", icon=ft.Icons.ARROW_FORWARD, disabled=not habilitado["v"],
+                                on_click=lambda e: on_continue(_eleccion(selected["current"])))
+
+    def _al_llegar(servidor: str, resultado: str) -> None:
+        """Acabó de pedirse un servidor: su etiqueta pasa a la caducidad, o a por qué falló."""
+        if resultado == "ok":
+            identidades[servidor].caducidad(backend.get_session_info(backend.MINIO_SERVERS[servidor]["IRB"]["profile"]))
+        else:
+            identidades[servidor].fallo(MOTIVO_CORTO.get(resultado, resultado))
+        page.update()
+
+    def _al_terminar() -> None:
+        """Acabaron todos: las tarjetas se activan y se puede continuar."""
+        habilitado["v"] = True
+        for radio in radios:
+            radio.disabled = False
+        for tarjeta in server_cards.values():
+            tarjeta.opacity = 1
+        continuar_btn.disabled = False
+        page.update()
+
+    if carga is not None:
+        carga.vincular(_al_llegar, _al_terminar)
 
     content = ft.Column(
         [
@@ -99,11 +140,7 @@ def build_minio_content(
                         ft.Container(height=16),
                         rg,
                         ft.Container(height=24),
-                        ft.Row(
-                            [btn_primary("Continue", icon=ft.Icons.ARROW_FORWARD,
-                                         on_click=lambda e: on_continue(_eleccion(selected["current"])))],
-                            alignment=ft.MainAxisAlignment.END,
-                        ),
+                        ft.Row([continuar_btn], alignment=ft.MainAxisAlignment.END),
                     ],
                     spacing=0,
                 ),

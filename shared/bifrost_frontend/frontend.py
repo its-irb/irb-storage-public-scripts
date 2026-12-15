@@ -26,5 +26,5 @@ from .views.minio import build_minio_content
 from .views.credentials import build_credentials_content
 from .views.renew_dialog import show_renew_dialog
 from .views.password_dialog import pedir_contrasena
-from .views.entrada import renovar_todo_y_seguir
+from .views.entrada import CargaInicial, iniciar_carga, renovar_todo_y_seguir
 from .views.margen import asegurar_margen

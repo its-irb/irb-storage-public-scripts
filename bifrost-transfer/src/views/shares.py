@@ -30,18 +30,6 @@ _PROXY_ERRORS = {
 # VISTA: SELECCIÓN DE SHARES CIFS
 # ============================================================================
 
-_MOTIVOS_OCULTO = {"denied": "no permission", "notfound": "not on the server"}
-
-
-def _nota_sin_acceso(sin_acceso: list | None) -> str:
-    """Texto que explica qué shares de la lista del proxy no se enseñan y por qué ("" si no hay ninguno)."""
-    if not sin_acceso:
-        return ""
-    detalle = ", ".join(f"{nombre} ({_MOTIVOS_OCULTO.get(motivo, motivo)})" for nombre, motivo in sin_acceso)
-    return (f"Not shown, because you cannot open them: {detalle}. If you think you should have access, ask your "
-            "group's data manager or ITS.")
-
-
 def _build_shares_content(
     page: ft.Page,
     shares: list,
@@ -52,11 +40,43 @@ def _build_shares_content(
     on_admin_activated: Callable,
     error: str | None = None,
     on_retry: Callable | None = None,
-    sin_acceso: list | None = None,
+    cargando: str = "",
 ) -> ft.Control:
     """`error`: motivo (`ProxyError.motivo`) si no se pudo cargar la lista; con `on_retry` se ofrece reintentar.
-    `sin_acceso`: [(nombre, "denied" | "notfound")], los shares que el proxy lista pero que no se pueden abrir; no salen
-    en la lista y se explican debajo."""
+    `cargando`: un texto ("Loading your NetApp shares...", "Checking which shares you can open..."): la pantalla sale
+    enseguida, con la cabecera y el "Back to copy", y en el sitio de la lista un indicador de carga con ese texto. Los
+    shares que no se pueden abrir no se enseñan ni se explican: quedan en el log."""
+
+    if cargando:
+        return ft.Column(
+            [
+                build_header(subtitle=f"NetApp shares — {usuario_actual}", IS_WEB=IS_WEB, no_ldap=NO_LDAP, page=page),
+                ft.Container(content=nav_bar("Back to copy", on_back, usuario=usuario_actual),
+                             padding=ft.Padding.only(left=24, right=24, top=0, bottom=8)),
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            section_title("MOUNT SHARES"),
+                            ft.Container(height=8),
+                            ft.Text("Double-click a share to mount it.", size=11, color=C_TEXT_DIM, italic=True),
+                            ft.Container(height=10),
+                            ft.Container(
+                                content=ft.Row(
+                                    [ft.ProgressRing(width=18, height=18, stroke_width=2, color=C_PRIMARY),
+                                     ft.Text(cargando, size=13, color=C_TEXT_DIM)],
+                                    spacing=12, alignment=ft.MainAxisAlignment.CENTER,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                bgcolor=C_SURFACE, border=ft.Border.all(1, C_BORDER), border_radius=10, padding=16,
+                                height=120,
+                            ),
+                        ],
+                        spacing=0, tight=True,
+                    ),
+                    padding=ft.Padding.symmetric(horizontal=24, vertical=8),
+                ),
+            ],
+            spacing=0, tight=True,
+        )
 
     recursos_cifs_dict = backend.construir_recursos_cifs_dict(shares, usuario_actual)
 
@@ -82,8 +102,7 @@ def _build_shares_content(
                                     ft.Text(
                                         _PROXY_ERRORS.get(error, _PROXY_ERRORS["server"]) if error else
                                         "You do not have access to any NetApp share.\n"
-                                        "Contact ITS if you believe this is an error."
-                                        + (f"\n\n{_nota_sin_acceso(sin_acceso)}" if sin_acceso else ""),
+                                        "Contact ITS if you believe this is an error.",
                                         size=12, color=C_TEXT_DIM,
                                         text_align=ft.TextAlign.CENTER,
                                     ),
@@ -357,8 +376,6 @@ def _build_shares_content(
                         hint,
                         ft.Container(height=10),
                         shares_list,
-                        *([ft.Container(height=10), ft.Text(_nota_sin_acceso(sin_acceso), size=11, color=C_TEXT_DIM)]
-                          if sin_acceso else []),
                         ft.Container(height=16),
                         ft.Row(
                             [admin_btn],
