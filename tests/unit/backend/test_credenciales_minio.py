@@ -305,7 +305,7 @@ def test_renovar_perfil_guarda_las_credenciales_y_dice_el_motivo_si_falla(monkey
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     pedidos = []
     token = _token()
-    monkeypatch.setattr(auth, "get_credentials", lambda e, u, c, s: pedidos.append(s) or
+    monkeypatch.setattr(auth, "get_credentials", lambda e, u, c, s, t=30: pedidos.append(s) or
                         {"AccessKeyId": "A", "SecretAccessKey": "S", "SessionToken": token})
     assert auth.renovar_perfil("minio", ENDPOINT, "natalia", "x", {"region": "eu-south-2"}) == "ok"
     assert pedidos == [7 * 86400] and SESION.obtener("minio").opciones["region"] == "eu-south-2"

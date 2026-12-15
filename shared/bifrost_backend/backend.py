@@ -26,6 +26,7 @@ from .common.auth import (
     hay_que_renovar_credenciales,
     renovar_credenciales_de_todos,
     renovar_perfil,
+    descartar_credenciales_de_otro_usuario,
     caducidad_de_credenciales,
     tiempo_texto,
     validar_credenciales_ldap,

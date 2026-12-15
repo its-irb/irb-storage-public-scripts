@@ -25,7 +25,8 @@ LDAP_TIMEOUT = 10  # segundos: conexión y respuesta
 _LOGGED_BODY = 300  # caracteres de una respuesta inesperada de MinIO que van al log técnico (en una línea)
 
 
-def get_credentials(endpoint: str, username: str, password: str | Contrasena, durationseconds: int = 86400) -> dict | None:
+def get_credentials(endpoint: str, username: str, password: str | Contrasena, durationseconds: int = 86400,
+                    timeout: float = 30) -> dict | None:
     """
     Obtiene credenciales STS temporales desde MinIO vía LDAP.
 
@@ -39,7 +40,7 @@ def get_credentials(endpoint: str, username: str, password: str | Contrasena, du
         "DurationSeconds": durationseconds,
         "Version": "2011-06-15",
     }
-    r = requests.post(endpoint, data=payload, timeout=30)
+    r = requests.post(endpoint, data=payload, timeout=timeout)
     ns = {"ns": "https://sts.amazonaws.com/doc/2011-06-15/"}
     try:
         root = etree.fromstring(r.content)
@@ -198,9 +199,10 @@ def hay_que_renovar_credenciales(perfil: str, usuario: str, umbral_dias: float |
 
 
 def renovar_perfil(perfil: str, endpoint: str, usuario: str, contrasena: str | Contrasena,
-                   extra_config: dict | None = None, segundos: int | None = None) -> str:
+                   extra_config: dict | None = None, segundos: int | None = None, timeout: float = 30) -> str:
     """Pide credenciales STS de un servidor y las guarda en memoria (sustituyen a las que hubiera). `segundos` por
-    defecto es la duración normal (7 días; en Open OnDemand, lo que queda del job).
+    defecto es la duración normal (7 días; en Open OnDemand, lo que queda del job). `timeout`: lo que se espera a
+    MinIO, en segundos.
 
     Returns:
         "ok", o el motivo del fallo: "denied" (MinIO no las dio: usuario o contraseña que no valen para ese servidor),
@@ -208,7 +210,7 @@ def renovar_perfil(perfil: str, endpoint: str, usuario: str, contrasena: str | C
     """
     segundos = duracion_sts_segundos() if segundos is None else segundos
     try:
-        creds = get_credentials(endpoint, usuario, contrasena, segundos)
+        creds = get_credentials(endpoint, usuario, contrasena, segundos, timeout)
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
         log.warning("credentials: profile=%s unreachable: %s", perfil, type(e).__name__)
         return "unreachable"
@@ -222,9 +224,11 @@ def renovar_perfil(perfil: str, endpoint: str, usuario: str, contrasena: str | C
     return "ok"
 
 
-def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, segundos: int) -> str:
+def _pedir_y_guardar(servidor: str, usuario: str, contrasena: str | Contrasena, segundos: int,
+                     timeout: float = 30) -> str:
     irb = MINIO_SERVERS[servidor]["IRB"]
-    return renovar_perfil(irb["profile"], irb["endpoint"], usuario, contrasena, irb.get("extra_rclone_config"), segundos)
+    return renovar_perfil(irb["profile"], irb["endpoint"], usuario, contrasena, irb.get("extra_rclone_config"), segundos,
+                          timeout)
 
 
 def descartar_credenciales_de_otro_usuario(usuario: str) -> bool:
@@ -251,11 +255,14 @@ def descartar_credenciales_de_otro_usuario(usuario: str) -> bool:
     return False
 
 
-def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,
-                                  dias: float | None = None) -> dict[str, str]:
+def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena, dias: float | None = None,
+                                  on_progreso=None, timeout: float = 30) -> dict[str, str]:
     """Pide credenciales STS de **todos** los servidores MinIO con la misma contraseña (al entrar, para poder soltarla
     enseguida). Un servidor que falla no impide los demás: queda sin credenciales y se le pedirán (con la contraseña) la
     primera vez que se use.
+
+    `on_progreso(servidor, resultado)`, si se da, se llama desde el hilo de cada servidor en cuanto este termina (para ir
+    mostrando el avance); si falla, no afecta a la renovación. `timeout`: lo que se espera a cada servidor.
 
     Returns:
         {servidor: "ok" | "denied" | "unreachable" | "error"}
@@ -263,8 +270,17 @@ def renovar_credenciales_de_todos(usuario: str, contrasena: str | Contrasena,
     descartar_credenciales_de_otro_usuario(usuario)
     segundos = duracion_sts_segundos() if dias is None else duracion_sts_segundos(dias)
     servidores = list(MINIO_SERVERS)
+    def _uno(servidor: str) -> str:
+        resultado = _pedir_y_guardar(servidor, usuario, contrasena, segundos, timeout)
+        if on_progreso:
+            try:
+                on_progreso(servidor, resultado)
+            except Exception:
+                log.exception("credentials: the progress callback failed")
+        return resultado
+
     with ThreadPoolExecutor(max_workers=len(servidores)) as pool:
-        resultados = list(pool.map(lambda s: _pedir_y_guardar(s, usuario, contrasena, segundos), servidores))
+        resultados = list(pool.map(_uno, servidores))
     por_servidor = dict(zip(servidores, resultados))
     log.info("credentials: requested for all servers (%d s): %s", segundos,
              ", ".join(f"{s}={r}" for s, r in por_servidor.items()))

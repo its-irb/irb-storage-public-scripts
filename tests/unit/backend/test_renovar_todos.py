@@ -23,7 +23,7 @@ def sesion_vacia(monkeypatch):
 def _respuestas(monkeypatch, por_endpoint):
     llamadas = []
 
-    def falso(endpoint, usuario, contrasena, segundos):
+    def falso(endpoint, usuario, contrasena, segundos, timeout=30):
         llamadas.append((endpoint, usuario, contrasena, segundos))
         r = por_endpoint[endpoint]
         if isinstance(r, Exception):
@@ -131,3 +131,39 @@ def test_un_token_ilegible_se_descarta_por_si_acaso():
 
 def test_sin_nada_en_memoria_no_descarta_nada():
     assert auth.descartar_credenciales_de_otro_usuario("ana") is False
+
+
+# ── avance por servidor y tiempo de espera ──────────────────────────────────
+
+def test_el_avance_se_avisa_por_cada_servidor_en_cuanto_termina(monkeypatch):
+    endpoints = _endpoints()
+    respuestas = {e: CREDS for e in endpoints.values()}
+    respuestas[endpoints["irbminio"]] = requests.exceptions.ConnectTimeout()
+    _respuestas(monkeypatch, respuestas)
+    avisos = []
+    resultado = auth.renovar_credenciales_de_todos("natalia", CLAVE, on_progreso=lambda s, r: avisos.append((s, r)))
+    assert sorted(avisos) == sorted(resultado.items())
+    assert ("irbminio", "unreachable") in avisos
+
+
+def test_si_el_aviso_de_avance_falla_la_renovacion_sigue(monkeypatch):
+    _respuestas(monkeypatch, {e: CREDS for e in _endpoints().values()})
+
+    def roto(servidor, resultado):
+        raise RuntimeError("fallo de la interfaz")
+
+    assert auth.renovar_credenciales_de_todos("natalia", CLAVE, on_progreso=roto) == {s: "ok" for s in MINIO_SERVERS}
+
+
+def test_el_tiempo_de_espera_llega_hasta_la_peticion_a_minio(monkeypatch):
+    esperas = []
+
+    class Respuesta:
+        content, status_code, text = b"no-xml", 400, ""
+
+    monkeypatch.setattr(auth.requests, "post", lambda url, data, timeout: esperas.append(timeout) or Respuesta())
+    auth.renovar_credenciales_de_todos("natalia", CLAVE, timeout=10)
+    assert esperas == [10] * len(MINIO_SERVERS)               # al entrar se espera poco: no se deja la pantalla bloqueada
+    esperas.clear()
+    auth.get_credentials("https://x", "natalia", CLAVE)
+    assert esperas == [30]                                    # el resto de renovaciones, como siempre
