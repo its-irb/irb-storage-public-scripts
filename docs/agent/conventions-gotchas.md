@@ -64,12 +64,13 @@ Cross-cutting knowledge that constrains any change. Technical details in
 
 ## Visible behaviour to preserve
 
-10. **STS credentials**: if more than 3 days remain and the token belongs to the
-   user who signed in, they are reused; otherwise they are renewed
-   automatically for 7 days (`STS_RENEWAL_THRESHOLD_DAYS` /
-   `STS_AUTO_RENEWAL_DAYS` in `bifrost_backend.common.constants`). In mount
-   this check runs when a server is mounted. Each server card in mount and the
-   copy view also offer manual renewal ("Renew credentials", 1–30 days).
+10. **STS credentials** (`common/duracion_sts.py`, `common/auth.py`): on the user's computer they last
+   `STS_DURACION_DIAS` (7); before launching a copy or a check they need `STS_MARGEN_DIAS` (3) left, and `STS_MARGEN_MONTAJE_DIAS`
+   (1) to mount; with less, the UI asks for the password and renews them (`views/margen.py`). Inside a SLURM job
+   (Open OnDemand) they last what is left of the job and are never renewed. At login the app asks for the credentials of
+   **all** MinIO servers with the same password (10 s per server). A running rclone keeps the credentials it started
+   with: when they expire it dies, and the app offers to renew and resume. Each server card in mount and the copy view
+   also offer manual renewal ("Renew credentials", 1–7 days).
 11. **WinFsp auto-install (`bifrost-mount` only, Windows)**: if WinFsp is
     missing when mounting, the backend raises `WinFspMissingError` (subclass of
     `EnvironmentError`) and the UI offers to download the latest official
@@ -91,11 +92,10 @@ Cross-cutting knowledge that constrains any change. Technical details in
     when navigating into a bucket and reappears at the root. It only filters at
     bucket level (root).
 15. **Ephemeral SFTP source (`bifrost-transfer`)**: the "SFTP" button creates
-    a temporary rclone profile (`sftp-src-<random>`, type `sftp`, password
-    obscured with `rclone obscure`) in `rclone.conf`. For security it **must not
-    outlive the session**: it is deleted on Disconnect (✕) and on leaving the
-    copy view (`on_back`), and any orphan `sftp-src-*` is swept after every
-    login (`backend.limpiar_perfiles_rclone_con_prefijo`). The connection
+    a temporary in-memory rclone profile (`sftp-src-<random>`, type `sftp`, password
+    obscured with `rclone obscure`; nothing is written to disk). For security it **must not
+    outlive the session**: it is dropped on Disconnect (✕) and on leaving the
+    copy view (`on_back`) with `backend.olvidar_perfil_sftp`. The connection
     dialog only requires host and username (password optional; port defaults
     to 22). The SFTP browser (`allow_mkdir=False, show_files=True`) does not
     offer creating folders and lists files through `backend.rclone_lsjson`;
@@ -103,9 +103,17 @@ Cross-cutting knowledge that constrains any change. Technical details in
     because MinIO listing over HDD is slow. A folder or a single file can be
     chosen as the source (same `profile:path` format). Background in
     `docs/superpowers/specs/2026-07-30-sftp-source-design.md`.
-16. **"Mount NetApp" button (`bifrost-transfer`, web mode only)**: the copy
-    view shows `Mount NetApp` only when `IS_WEB` is true and the `on_cifs`
-    callback exists; it opens the CIFS shares view (`go_cifs`).
+16. **"NetApp" button (`bifrost-transfer`, web mode only)**: the copy
+    view shows `NetApp` only when `IS_WEB` is true and the `on_cifs`
+    callback exists; it opens the CIFS shares view (`go_cifs`). The list of shares is
+    asked of the proxy in the background right after the login (`netapp_cargando`): if
+    the button is pressed before it is ready, the screen shows "Loading your NetApp
+    shares..." and enters by itself. When the list is opened, each share is checked
+    with `rclone lsd` (`filtrar_shares_con_acceso`) and those the server refuses
+    (`denied`) or does not publish (`notfound`) are hidden; they only appear in the
+    log. The proxy's ACL is not enough: it is the share's ACL and does not reflect the
+    NTFS permissions or whether the share exists. This filter is a temporary client-side
+    workaround until the proxy returns the list already filtered.
 17. **Known cluster limitation (from the maintainers)**: Bifrost mount in a DCV
     session fails straight away on node `ccn01`; use other nodes (for example
     `sphr`). This is not enforced in the repository code.
@@ -114,6 +122,22 @@ Cross-cutting knowledge that constrains any change. Technical details in
     `0` and makes the app always ask to update — that is why test builds carry a
     fourth number and not a suffix. A version containing `dev` (the repo's
     `0.0.0.dev`) disables the update check (except with `--update`).
+
+## Credentials and secrets
+
+23. **Credentials only in memory, never on disk or in arguments**: there is no
+    `rclone.conf`; profiles live in `SESION` (`common/perfiles_rclone.py`) and each
+    rclone process gets them through `env=entorno_para(<its profiles>)`. Never
+    write a secret to a file, a log or a command line (`/proc/<pid>/cmdline` is
+    readable by every user; `rclone obscure` gets the password on stdin). The LDAP
+    password travels as `Contrasena` (`common/secreto.py`), is dropped after the
+    login and asked again with `pedir_contrasena` when needed. Profile
+    secrets are masked (`vista()`) in the technical log. "Back to login" discards
+    the credentials in memory and, with something mounted, asks to unmount first.
+24. **LDAPS with the IRB CA**: `common/ldap_server.py` verifies the server
+    certificate against `IRB_CA_PEM` (a public CA certificate embedded in the
+    code, valid until 2031-05-05, to be replaced before that date). Never fall back to an
+    unencrypted connection.
 
 ## Repository hygiene
 
@@ -128,7 +152,7 @@ Cross-cutting knowledge that constrains any change. Technical details in
 
 ## Documentation hygiene
 
-21. `docs/wiki/` is referenced by old documentation but **does not exist**.
+25. `docs/wiki/` is referenced by old documentation but **does not exist**.
     Do not create new references to it.
-22. Documentation is updated with the `docs-update` skill; the agent entry
+26. Documentation is updated with the `docs-update` skill; the agent entry
     point is `AGENTS.md`.

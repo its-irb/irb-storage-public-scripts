@@ -15,9 +15,9 @@ rclone.
 |---|---|
 | `bifrost-transfer` | Copiar datos a buckets S3 con verificación de integridad, aplicar perfiles de metadatos, gestionar tags existentes (Tag Manager), ofrecer modo web para el clúster (Open OnDemand). |
 | `bifrost-mount` | Montar cada servidor MinIO entero, en solo lectura y con sus buckets como carpetas: en una letra de unidad en Windows y en `~/rclone-mounts/<servidor>` en macOS/Linux. |
-| `shared/bifrost_backend` | Toda la lógica no-UI: autenticación (LDAP), credenciales temporales (STS) y token de sesión, perfiles y ejecución de rclone, acceso SMB/CIFS, tagging S3 vía boto3, autoupdate, helpers de concurrencia UI y constantes compartidas. Organizado en `common/`, `mount/` y `transfer/`; `backend.py` es una fachada que reexporta la API pública. |
+| `shared/bifrost_backend` | Toda la lógica no-UI: autenticación (LDAP por LDAPS), credenciales temporales (STS) y token de sesión, perfiles de rclone en memoria y su ejecución, acceso SMB/CIFS, tagging S3 vía boto3, autoupdate, helpers de concurrencia UI y constantes compartidas. Organizado en `common/`, `mount/` y `transfer/`; `backend.py` es una fachada que reexporta la API pública. |
 | `ood-app-bifrost` (submódulo de git) | La app de Open OnDemand que lanza el job de `bifrost-transfer` en el clúster (formulario, `submit.yml.erb` y `template/script.sh.erb`, que arranca la app en modo web con Hypercorn). No se usa para desarrollar ni para los builds de escritorio. |
-| `shared/bifrost_frontend` | Tema (paleta, fuentes), componentes Flet reutilizables y las vistas comunes a las dos apps (actualización, login, selección de MinIO, renovación de credenciales), para que ambas apps se vean y se comporten igual. `frontend.py` es una fachada que reexporta todo. |
+| `shared/bifrost_frontend` | Tema (paleta, fuentes), componentes Flet reutilizables y las vistas comunes a las dos apps (actualización, login, carga de credenciales tras el login, selección de MinIO, renovación de credenciales, margen y contraseña), para que ambas apps se vean y se comporten igual. `frontend.py` es una fachada que reexporta todo. |
 
 ## Por qué está estructurado así
 
@@ -51,8 +51,18 @@ rclone.
   de MinIO y renovación de credenciales eran casi idénticas en las dos apps;
   ahora hay una sola versión y lo que cambia entre apps se pasa como parámetro
   (`no_ldap`, `is_web`, `prefill_user`, `done_message`, `on_back`,
-  `on_cancel`). El diálogo de renovación manual (`views/renew_dialog.py`)
-  también es común. Un arreglo en esas vistas se hace una vez para las dos apps.
+  `on_cancel`). El diálogo de renovación manual (`views/renew_dialog.py`), el de
+  "escribe tu contraseña" (`views/password_dialog.py`), el de margen antes de una
+  copia (`views/margen.py`) y lo que pasa justo después del login
+  (`views/entrada.py`) también son comunes. Los componentes que dibujan un servidor
+  (`ServerIdentity`, `ChipCaducidad`) y la espera (`build_loading_content`) existen
+  una sola vez, para que transfer y mount se vean igual y usen los mismos textos.
+  Un arreglo en esas vistas se hace una vez para las dos apps.
+- **Credenciales solo en memoria**: BIFROST no lee ni escribe el `rclone.conf` del
+  usuario; los perfiles de MinIO, NetApp y SFTP viven en un almacén en memoria y
+  rclone los recibe por variables de entorno (solo las que cada proceso necesita).
+  La contraseña del usuario se suelta tras el login y se vuelve a pedir solo cuando
+  hace falta. El porqué y el detalle, en [backend.md](backend.md#credenciales-y-secretos-en-memoria).
 - **Backend que importa del frontend**: solo `safe_thread`
   (`common/ui_helpers.py`) importa `show_issue` de
   `bifrost_frontend.frontend`, para mostrar en un diálogo las excepciones no
@@ -83,24 +93,34 @@ rclone.
 view_update (comprueba release)
   → view_login   (valida credenciales contra LDAP; BIFROST_NO_LDAP=1 se salta la validación)
 transfer:
-  ⇄ view_minio   (selección de servidor MinIO / perfil rclone)
-  ⇄ view_credentials (obtiene credenciales STS temporales; reutiliza si quedan >3 días)
-  → view_copy (los shares de NetApp se abren desde la copia, solo en web)
+  ⇄ view_minio   (selección de servidor MinIO / perfil rclone; bloqueada hasta tener las credenciales de todos)
+  ⇄ view_credentials (si al elegir el servidor hay que renovar sus credenciales STS)
+  → view_copy (los shares de NetApp se abren desde la copia con el botón "NetApp", solo en web)
 mount:
-  ⇄ view_servers (una tarjeta por servidor; cada uno se monta entero, con sus buckets como carpetas)
+  ⇄ view_servers (una tarjeta por servidor; bloqueada hasta tener las credenciales de todos; cada servidor se monta entero, con sus buckets como carpetas)
   ⇄ view_credentials (al montar, si hay que renovar; vuelve a view_servers y monta)
 ```
 
+Tras el login no hay pantalla de espera: se pasa directamente a la pantalla de servidores, que sale con las tarjetas apagadas
+hasta que se han pedido las credenciales de **todos** los servidores MinIO con la contraseña recién escrita (10 s como
+máximo por servidor), y esa contraseña se suelta. Cada tarjeta dice "Getting credentials…" y pasa a su caducidad, o al
+motivo por el que falló (ámbar: un servidor que falla no impide usar los demás; se pedirá la contraseña la primera vez
+que se use). Solo MinIO bloquea la pantalla: en OOD la lista de NetApp se prepara a la vez, en segundo plano. Detalle en
+[frontend.md](frontend.md#flujo-tras-el-login).
+
 Cada pantalla tiene arriba un botón para volver a la anterior y "Signed in as
 <usuario>" (`nav_bar`), para que ninguna se quede sin salida: si la renovación
-falla, se puede reintentar ("Try again") o volver sin cerrar la app.
+falla, se puede reintentar ("Try again") o volver sin cerrar la app. "Back to
+login" **cierra la sesión**: descarta las credenciales en memoria y, si hay algo
+montado (servidores en mount, shares de NetApp en OOD), pide confirmación y lo desmonta
+antes, porque lo montado lleva las credenciales de la sesión.
 
-Las credenciales STS se reutilizan si les quedan más de 3 días y son del
-usuario que ha iniciado sesión; si no, se renuevan automáticamente por 7 días
-(`STS_RENEWAL_THRESHOLD_DAYS` y `STS_AUTO_RENEWAL_DAYS` en
-`bifrost_backend.common.constants`). En mount la comprobación se hace al montar cada servidor. Cada
-tarjeta de servidor de mount y la vista de copia permiten además renovarlas a mano (botón
-"Renew credentials", de 1 a 30 días).
+Las credenciales STS duran 7 días en el equipo del usuario (`STS_DURACION_DIAS`) y, dentro de un job de Slurm (OOD),
+lo que le queda al job. Se reutilizan si son del usuario que ha iniciado sesión y les queda margen; si no, se piden de
+nuevo con la contraseña: `STS_MARGEN_DIAS` (3 días) antes de lanzar una copia o un check, `STS_MARGEN_MONTAJE_DIAS` (1 día)
+para montar, y ninguno en OOD, donde no se renuevan. Cada tarjeta de servidor de mount y la vista de copia permiten
+además renovarlas a mano (botón "Renew credentials", de 1 a 7 días). Detalle en
+[backend.md](backend.md#credenciales-y-secretos-en-memoria).
 
 ## Límites y consecuencias de modificarlos
 
@@ -125,9 +145,16 @@ tarjeta de servidor de mount y la vista de copia permiten además renovarlas a m
   rompe el filtro por laboratorio y la detección de perfil. El nombre del
   perfil es además el valor del tag `provider`, y la validación de tags de las
   vistas está unificada en `validate_profile_tagset`.
-- **Perfiles rclone con prefijo `sftp-src-`**: son efímeros por diseño y se
-  barren tras cada login; cualquier código nuevo que cree perfiles debe
-  garantizar un ciclo de vida equivalente.
+- **Perfiles rclone con prefijo `sftp-src-`**: son efímeros por diseño: se
+  guardan en memoria al conectar (`registrar_perfil_sftp`) y se olvidan al
+  desconectar, si la conexión no valió o al salir de la copia (`olvidar_perfil_sftp`); cualquier código
+  nuevo que cree perfiles debe garantizar un ciclo de vida equivalente.
+- **Nada de credenciales en disco ni en argumentos**: un proceso rclone recibe sus perfiles solo por el entorno
+  (`entorno_para(...)`), y una contraseña entra en `rclone obscure` por la entrada estándar. Un cambio que
+  vuelva a escribir un `rclone.conf` o a pasar un secreto como argumento reabre lo que la fase 2 de seguridad cerró.
+- **Filtro de shares de NetApp en el cliente (temporal)**: la ACL que devuelve el proxy no refleja los permisos NTFS ni si
+  el share está publicado, así que `filtrar_shares_con_acceso` comprueba cada share contra el servidor. Es un parche
+  hasta que el proxy devuelva la lista ya filtrada; ver [backend.md](backend.md#lista-de-shares-de-netapp--filtrar_shares_con_acceso).
 - **Doble vía de listado**: el browser S3 destino usa `rclone_lsd` (solo
   carpetas) y el SFTP usa `rclone_lsjson` (carpetas + ficheros); el listado
   completo sobre MinIO/HDD es lento y esa es la razón documentada de la

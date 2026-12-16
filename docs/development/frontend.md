@@ -25,7 +25,7 @@ al salir; el resto vive en módulos propios:
 
 | App | Módulos de `src/` además de `main.py` |
 |---|---|
-| `bifrost-mount` | `views/servers.py` (`build_servers_content`: una tarjeta por servidor MinIO; lo monta, lo abre o lo desmonta en un hilo y pregunta su estado al backend, `active_mount_point`, en vez de guardarlo), `views/server_card.py` (`ServerCard`: nombre, dirección, caducidad de las credenciales, dónde está montado, Mount/Open, Unmount y Renew credentials; doble clic = Mount; no llama al backend), `views/winfsp_dialog.py` (`prompt_install_winfsp`). El diálogo Renew es común (`show_renew_dialog`, ver abajo). |
+| `bifrost-mount` | `views/servers.py` (`build_servers_content`: una tarjeta por servidor MinIO; lo monta, lo abre o lo desmonta en un hilo y pregunta su estado al backend, `active_mount_point`, en vez de guardarlo; con `carga` sale bloqueada hasta tener las credenciales de todos, y su "Back to login" desmonta lo montado antes de cerrar la sesión), `views/server_card.py` (`ServerCard`: nombre, dirección, caducidad de las credenciales —o "Getting credentials…" / el motivo del fallo—, dónde está montado, Mount/Open, Unmount y Renew credentials; doble clic = Mount; no llama al backend), `views/winfsp_dialog.py` (`prompt_install_winfsp`). El diálogo Renew es común (`show_renew_dialog`, ver abajo). |
 | `bifrost-transfer` | `web_session.py` (sesiones del modo web), `meta_fields.py`, `views/shares.py` (`_build_shares_content`), `views/rclone_browser.py` (`build_rclone_browser`, navegador de carpetas del destino), `views/local_fs.py` (`build_local_fs_browser`, `show_local_fs_modal`), `views/copy.py` (`_build_copy_content`), `views/tag_manager.py` (`_build_tag_manager_content`). |
 
 `build_rclone_browser` solo existe en transfer (navegador de carpetas).
@@ -43,7 +43,9 @@ Componentes de `components.py`:
 | `btn_nav(text, on_click=None, icon=ft.Icons.ARROW_BACK)` | Botón discreto de navegación ("Back to login"). |
 | `nav_bar(back_text=None, on_back=None, *, usuario=None)` | Fila de arriba de cada pantalla: volver a la izquierda (solo con `on_back`) y "Signed in as <usuario>" a la derecha. |
 | `icon_tile(icon, color, size=44)` | Icono sobre un cuadrado redondeado de su color, translúcido (cabecera de tarjetas y diálogos). |
-| `expiry_label(session) -> (texto, color)`, `expiry_chip(session)` | Texto y color de la caducidad de las credenciales (rojo con menos de 1 día, ámbar hasta 3) y su etiqueta con icono de llave. |
+| `expiry_label(session) -> (texto, color)`, `expiry_chip(session)`, `ChipCaducidad` | Texto y color de la caducidad de las credenciales (rojo con menos de 1 día, ámbar hasta `STS_MARGEN_DIAS`; dentro de un job de Slurm solo ámbar con menos de 30 min, porque que queden pocas horas es lo normal) y su etiqueta con icono de llave. `ChipCaducidad` se repinta sin rehacerla y tiene tres estados: `actualizar(session)` (la caducidad), `cargando()` ("Getting credentials...") y `fallo(texto)` (ámbar con un aviso: no impide seguir, se pedirá la contraseña al usar el servidor). |
+| `ServerIdentity(nombre, endpoint, session=None, *, chip_junto_al_nombre=False, endpoint_seleccionable=False, ocupar_ancho=False)` | Un servidor MinIO: cuadro de icono, nombre, dirección y su `ChipCaducidad` (`caducidad(session)`, `cargando()`, `fallo(texto)`, `resaltar(color)`). Lo usan las tres pantallas que enseñan un servidor (la lista de transfer, las tarjetas de mount y la barra de la copia) para que se vean igual; cada una añade lo suyo. |
+| `build_loading_content(message, detalle="")` | Pantalla de espera: el anillo en un cuadro redondeado, lo que se está haciendo y, si se da, una línea de detalle. Margen superior fijo y no espaciadores con `expand`: la página hace scroll y sin alto definido esos no empujan. |
 | `card`, `section_title`, `field_label`, `styled_field`, `status_badge`, `build_header`, `log_text` | Como antes. |
 | `open_dialog(page, *, title, color, icon, body, actions, subtitle="")` | Diálogo modal con el aspecto común: icono, título, subtítulo opcional, cuerpo y botones a la derecha. |
 | `show_dialog`, `show_issue`, `show_confirm` | Avisos, errores del programa y Sí/No (ver «Convenciones de UI»). |
@@ -57,9 +59,12 @@ parámetro:
 |---|---|---|
 | `views/update.py` | `build_update_content(page, on_continue)` | Primera pantalla: comprueba releases en GitHub e instala la actualización. |
 | `views/login.py` | `build_login_content(page, on_success, prefill_user="", *, no_ldap, is_web=False)` | Login LDAP. Mientras valida bloquea el botón y los dos campos (`_set_busy`), así no se puede lanzar una segunda validación con clic + Enter. El mensaje de error depende del motivo de `validar_credenciales_ldap` (`_LDAP_ERROR_MESSAGES`); si falta un campo dice cuál ("Username is required." / "Password is required."). La contraseña no se recorta con `strip()`. Deja en el log técnico (logger `bifrost.login`) `LOGIN attempt`, `LOGIN bypass LDAP` y `LOGIN success`, con `— user: <usuario>`, y `LOGIN failed — user: <usuario> — reason: <motivo>`; igual en las dos apps. `prefill_user` (modo web) rellena el usuario y muestra el aviso "Resuming previous session". |
-| `views/minio.py` | `build_minio_content(page, on_continue, *, no_ldap, is_web=False, on_back=None, usuario=None)` | Selección de servidor MinIO (transfer): una tarjeta por servidor con la caducidad de sus credenciales; clic = elegir, doble clic o "Continue" = seguir. `on_back` vuelve al login; `usuario` se muestra arriba a la derecha. |
+| `views/entrada.py` | `CargaInicial`, `iniciar_carga(page, state, creds, carga, *, en_paralelo=None)`, `renovar_todo_y_seguir(page, state, creds, *, show_screen, despues, en_paralelo=None)`, `MOTIVO_CORTO` | Lo que pasa justo después del login (ver «Flujo tras el login»). |
+| `views/minio.py` | `build_minio_content(page, on_continue, *, no_ldap, is_web=False, on_back=None, usuario=None, carga=None)` | Selección de servidor MinIO (transfer): una tarjeta por servidor con la caducidad de sus credenciales; clic = elegir, doble clic o "Continue" = seguir. `on_back` vuelve al login; `usuario` se muestra arriba a la derecha. Con `carga` sale bloqueada hasta tener las credenciales de todos (tarjetas apagadas, sin elegir ni continuar; los manejadores comprueban el bloqueo). |
 | `views/credentials.py` | `build_credentials_content(page, perfil_rclone, endpoint, credenciales_ldap, on_continue, extra_config=None, duracion_dias=None, on_back=None, *, no_ldap, is_web=False, done_message, on_cancel=None, cancel_label="Back")` | Renovación STS: tarjeta de estado (renovando / error / renovadas) y log en pantalla. Si falla, dice qué hacer (`tip_box`), el código (`error_code_row`) y ofrece "Try again", salvo con contraseña incorrecta sin LDAP (`on_back`): ahí sale "Back to login", porque reintentar repetiría la misma contraseña. Una excepción inesperada durante la renovación también acaba en el estado de error, no deja la pantalla colgada. Con `on_cancel`, un botón de `nav_bar` (`cancel_label`) sale en cualquier momento; desde entonces el hilo que siga en marcha no toca la pantalla ni navega (si no, al terminar llevaría al usuario a otra pantalla). Al log técnico (logger `bifrost.auth`) no va el texto de la pantalla, sino una línea por paso (`credentials: renewing …`, `credentials: renewed …`, `credentials: retrying …` y los fallos de la petición a MinIO); `done_message` es la última línea ("Loading servers…" en mount, "Continuing to copy interface…" en transfer). |
-| `views/renew_dialog.py` | `show_renew_dialog(page, *, perfil, usuario, on_renew)` | Diálogo "Renew MinIO credentials" (1-30 días, 7 por defecto; Enter confirma) que llama a `on_renew(días)`. Lo usan las tarjetas de mount y la vista de copia de transfer; antes estaba duplicado en las dos apps. |
+| `views/password_dialog.py` | `pedir_contrasena(page, *, usuario, title, message, no_ldap, on_ok, on_cancel=None, accion_extra=None, boton="Continue")` | Diálogo "escribe tu contraseña" (común a mount y transfer): la comprueba contra LDAP (sin LDAP no se puede), la entrega a `on_ok` envuelta en `Contrasena` y vacía el campo. BIFROST no guarda la contraseña tras el login; se pide aquí cuando hace falta otra vez (renovar, montar un share de NetApp, un margen insuficiente). |
+| `views/margen.py` | `asegurar_margen(page, *, perfil, endpoint, extra_config, usuario, no_ldap, operacion, continuar, on_renovado=None, forzar=False)` | Antes de una copia o un check: si a las credenciales no les queda margen (`hay_que_renovar_credenciales`), un diálogo ofrece renovarlas (pide la contraseña) o seguir con las que hay mientras valgan. Con `forzar`, reanuda una operación que se cortó porque caducaron. |
+| `views/renew_dialog.py` | `show_renew_dialog(page, *, perfil, usuario, on_renew)` | Diálogo "Renew MinIO credentials" (1-7 días, 7 por defecto; Enter confirma) que llama a `on_renew(días)`. Lo usan las tarjetas de mount y la vista de copia de transfer; antes estaba duplicado en las dos apps. |
 
 Un arreglo en estas vistas se hace aquí, una vez para las dos apps; no hay que
 volver a copiarlas en las apps.
@@ -70,7 +75,7 @@ Cada `main.py` empieza con:
 
 ```python
 from bifrost_backend import backend
-from bifrost_backend.common.constants import NO_LDAP, STS_RENEWAL_THRESHOLD_DAYS
+from bifrost_backend.common.constants import NO_LDAP
 from bifrost_frontend.frontend import *      # tema + componentes + vistas comunes
 ```
 
@@ -80,7 +85,8 @@ A continuación:
    `_propagar_is_web()` (ver «Modo web»).
 2. Reenvuelve `sys.stdout`/`sys.stderr` en UTF-8 (consola Windows). No tocar.
 3. Configura el log técnico con `backend.setup_logging(...)` (ver
-   [operations.md](operations.md#logs)) y registra el cierre con
+   [operations.md](operations.md#logs)), protege el proceso con `backend.proteger_proceso(log_file)` (sin volcados de
+   memoria y con traza de caída; ver [backend.md](backend.md#credenciales-y-secretos-en-memoria)) y registra el cierre con
    `backend.register_shutdown(...)`. `main()` llama a `install_window_close(page)`: al cerrar la ventana,
    `backend.request_shutdown("window")`, destruir la ventana y salir.
 4. Define `main(page: ft.Page)`, arma el flujo de vistas y lo arranca con
@@ -93,11 +99,13 @@ A continuación:
 bifrost-mount (desktop puro):
   view_update → view_login ⇄ view_servers ⇄ view_credentials
   (view_servers: una tarjeta por servidor; cada servidor se monta entero, con sus
-  buckets como carpetas. view_credentials sale al montar si hay que renovar, y
-  vuelve a view_servers y monta; o desde "Renew credentials".)
+  buckets como carpetas. Sale bloqueada hasta tener las credenciales de todos.
+  view_credentials sale al montar si hay que renovar, y vuelve a view_servers y monta;
+  o desde "Renew credentials".)
 
 bifrost-transfer (escritorio y web; en web no hay view_update, empieza en view_login):
-  view_update → view_login ⇄ view_minio ⇄ view_credentials (auto) → view_copy
+  view_update → view_login ⇄ view_minio ⇄ view_credentials (si hay que renovar) → view_copy
+  (view_minio sale bloqueada hasta tener las credenciales de todos.)
   view_copy ⇄ view_credentials (manual), view_copy ⇄ Tag Manager, view_copy ⇄ shares NetApp (web)
 ```
 
@@ -106,10 +114,20 @@ Todas las pantallas empiezan con un `nav_bar`: volver (arriba a la izquierda) y
 servidores/minio → login; renovación → servidores (automática) o copia (manual,
 transfer); copia → minio; Tag Manager y NetApp → copia. El objetivo es que
 ninguna pantalla sea un callejón sin salida: antes, si la renovación fallaba
-(por ejemplo, sin VPN), la única salida era cerrar la app. En mount, volver al
-login no desmonta nada: view_servers pregunta al backend qué está montado cada
-vez que se construye. En transfer, los shares de NetApp (web) no son un paso
-del flujo: se abren desde el botón "Mount NetApp" de la copia (`go_cifs`).
+(por ejemplo, sin VPN), la única salida era cerrar la app. En transfer, los shares de NetApp (web) no son un paso
+del flujo: se abren desde el botón "NetApp" de la copia (`go_cifs`).
+
+**"Back to login" cierra la sesión.** Lo montado lleva las credenciales de la sesión (el token STS de MinIO, la
+contraseña ofuscada de NetApp), así que al volver al login se descartan (`backend.olvidar_credenciales()`) y, antes, se
+desmonta lo que haya, con confirmación:
+
+- En mount (`views/servers.py`, `volver_al_login`): con servidores montados, un diálogo "Unmount before leaving?" con la
+  lista y el botón "Unmount and go back"; si un desmontaje falla (`UNMOUNT_FAILED`) no se sale y se dice cuál. Si algo
+  se está montando o desmontando, "Please wait". Sin nada montado se sale directamente.
+- En transfer (OOD, `_volver_al_login` de `main.py`): desmonta los shares de NetApp con confirmación (si alguno
+  sigue montado, no sale y avisa de cuáles). No deja salir mientras haya una copia o un check en marcha
+  ("Operation in progress").
+- En los dos casos, al salir se cancela lo que siga llegando de la carga inicial (`CargaInicial.cancelar()`).
 
 `view_copy` contiene un navegador de carpetas rclone para elegir destino
 (`build_rclone_browser`), un selector de origen (share SMB, carpeta local o
@@ -121,35 +139,89 @@ ocultos (`visible=False`) hasta que el usuario selecciona un bucket destino;
 el toggle está en `on_browser_select` (`path` no vacío → visible; raíz →
 oculto).
 
-## Credenciales STS — renovación automática y manual
+## Flujo tras el login
 
-Constantes en `bifrost_backend.common.constants` (las dos apps las importan de
-ahí):
+Al validar la contraseña (`on_login_success`) **no hay pantalla de espera**: se pasa directamente a la pantalla de
+servidores (`view_minio` en transfer, `view_servers` en mount), que sale enseguida pero bloqueada hasta que se han pedido
+las credenciales de todos los servidores MinIO. Mientras, el usuario ve los servidores y sabe qué pasa: lo que cuenta la
+espera está en la propia pantalla y no en una pantalla aparte con detalles que no le importan.
+
+Piezas (`shared/bifrost_frontend/views/entrada.py`):
+
+- `CargaInicial`: el puente entre la tarea que pide las credenciales y la pantalla que las espera. La pantalla se
+  registra con `vincular(on_progreso, on_listo)`; `on_progreso(servidor, resultado)` se llama cuando acaba cada servidor
+  y `on_listo()` cuando han acabado todos (entonces se activa la pantalla). Se llaman desde el hilo de la interfaz.
+  `cancelar()` la desconecta (al salir).
+- `iniciar_carga(page, state, creds, carga, *, en_paralelo=None)`: saca la contraseña de `creds` (`state["credenciales_ldap"]`
+  se queda solo con el usuario), sube `state["_gen"]` (cada entrada tiene su generación) y, en un hilo, llama a
+  `backend.renovar_credenciales_de_todos(usuario, contrasena, on_progreso=…, timeout=10)`: **10 s como máximo por
+  servidor** (`_ESPERA_AL_ENTRAR`), poco a propósito porque la pantalla está bloqueada. Si mientras tanto se salió y entró
+  otra persona, lo que esa tarea guardó se descarta (`descartar_credenciales_de_otro_usuario`).
+- `en_paralelo(usuario, contrasena)`: una tarea más con la contraseña recién escrita (en transfer web, la lista de NetApp,
+  `_precargar_netapp`). **No bloquea la pantalla**: solo las credenciales de MinIO la bloquean. La contraseña se mantiene
+  mientras dure esa tarea y después se suelta.
+
+En la pantalla, cada tarjeta muestra "Getting credentials..." (`ServerIdentity.cargando()`) y, según llega el resultado,
+pasa a su caducidad o a por qué falló (`MOTIVO_CORTO`: "password not accepted", "could not connect", "unexpected error";
+`ServerIdentity.fallo`, en ámbar). Un servidor que falla no impide usar los demás: se puede elegir igualmente y la
+primera vez que se use se pedirá la contraseña (`pedir_contrasena`). Ya no hay un diálogo de fallo por servidor. Mientras
+está bloqueada, las tarjetas salen apagadas y los clics, el doble clic, Continue y los botones de montar, desmontar y
+renovar no hacen nada (los manejadores comprueban el bloqueo); al llegar `on_listo` se activan.
+
+**NetApp en segundo plano (transfer, OOD).** `state["netapp_cargando"]` vale `True` desde que se lanza la tarea. Si el
+usuario pulsa "NetApp" antes de que acabe, `go_cifs` llama a `_esperar_netapp()`: muestra la pantalla de shares con
+"Loading your NetApp shares..." en el sitio de la lista y registra `state["_al_terminar_netapp"] = go_cifs`; al acabar
+`_precargar_netapp` (en un `finally`, también si falló) pone `netapp_cargando` a `False` y entra sola, con la lista o con
+el error y su "Retry". Si el usuario sale antes ("Back to copy"), el registro se borra y no se le trae de vuelta.
+
+**La lista de NetApp** (`_comprobar_acceso_y_mostrar`, `go_cifs`): la primera vez que se abre, la pantalla sale al
+instante, con la cabecera y "Back to copy", y solo la lista muestra "Checking which shares you can open..." mientras
+`backend.filtrar_shares_con_acceso` comprueba contra el servidor cuáles se pueden abrir (por qué hace falta y cómo, en
+[backend.md](backend.md#lista-de-shares-de-netapp--filtrar_shares_con_acceso)). El resultado queda en
+`state["shares_accesibles"]` y `state["acceso_comprobado"]`, así que las siguientes veces abre al instante. Los shares
+que no se pueden abrir no se muestran ni se avisa de ellos en pantalla: solo quedan en el log técnico
+(`netapp share X: access …`, `netapp: N of M share(s) can be opened; hidden: …`). Los shares que ya están montados salen
+marcados "Mounted" (`backend.is_mounted(punto_montaje)`) al volver a la lista. Si el usuario sale mientras se comprueba,
+`_cifs_cancelado` evita que se le traiga de vuelta.
+
+**Restaurar una sesión web** (la pestaña se cierra y se reabre, ver «Flujo de reconexión»): no hay pantalla de servidores
+que enseñar, así que usa `renovar_todo_y_seguir`: una espera sencilla ("Signing you in...", `build_loading_content`) y
+directo a la copia, con un diálogo si algún servidor no dio credenciales.
+
+## Credenciales STS — renovación y margen
+
+Constantes en `bifrost_backend.common.constants` (las dos apps las importan de ahí):
 
 ```python
-STS_RENEWAL_THRESHOLD_DAYS = 3
-STS_AUTO_RENEWAL_DAYS = 7
+STS_DURACION_DIAS = 7           # duración al pedirlas en el equipo del usuario (en OOD, lo que queda del job)
+STS_MARGEN_DIAS = 3             # margen exigido antes de lanzar una copia o un check
+STS_MARGEN_MONTAJE_DIAS = 1     # margen exigido para montar un servidor (menor a propósito)
 ```
 
-Al elegir servidor (transfer) o al montar uno (mount, `views/servers.py`), la app llama a
-`backend.hay_que_renovar_credenciales(perfil, usuario)`, que deja la
-decisión en una línea del log técnico:
+(`STS_RENEWAL_THRESHOLD_DAYS` y `STS_AUTO_RENEWAL_DAYS` ya no existen.) Las credenciales de todos los servidores se piden al
+entrar (ver «Flujo tras el login»). Después, la app llama a `backend.hay_que_renovar_credenciales(perfil, usuario,
+umbral_dias=None)` (deja la decisión en una línea del log técnico) al elegir servidor en transfer, al montar uno en mount
+(con `STS_MARGEN_MONTAJE_DIAS`) y, con `asegurar_margen`, antes de lanzar una copia o un check:
 
-- Si quedan **más de 3 días** de validez y el token es del usuario que ha
-  iniciado sesión, se reutilizan las credenciales y se salta
-  `view_credentials`.
-- Si no hay token, no se puede leer, es de otro usuario o le quedan **3 días o
-  menos** (`needs_renewal(usuario, STS_RENEWAL_THRESHOLD_DAYS)`), se renuevan
-  automáticamente por 7 días mostrando progreso (`build_credentials_content`).
+- Si el token es del usuario que ha iniciado sesión y le queda más del margen, se reutilizan las credenciales y se salta
+  la renovación.
+- Si no hay token, no se puede leer, es de otro usuario o le queda el margen o menos
+  (`needs_renewal(usuario, umbral)`), se renuevan; en `view_credentials` (con la contraseña, que se pide con
+  `pedir_contrasena`) al elegir servidor o montar, y en un diálogo encima de la pantalla actual antes de una copia o un
+  check (para no perder lo que el usuario tiene escrito).
+- **En Open OnDemand el margen es 0**: las credenciales duran lo que el job, renovarlas no las alarga y solo se piden de
+  nuevo si ya han caducado o no son de este usuario. Una copia o un check que se corta porque caducan sus credenciales
+  avisa y permite reanudar (`forzar`); un montaje se remonta.
 
 Además, cada tarjeta de servidor de mount, cada tarjeta de la selección de
 servidor de transfer y la tarjeta del servidor de la vista de copia muestran una
-etiqueta con el tiempo restante (`expiry_chip`: icono de llave y "Credentials
+etiqueta con el tiempo restante (`ChipCaducidad`: icono de llave y "Credentials
 expire in 6d 23h"; rojo con menos de 1 día, ámbar hasta 3 días). Las tarjetas de
 mount y la vista de copia tienen un botón **"Renew credentials"** que abre
-`show_renew_dialog` para renovar a mano entre 1 y 30 días (7 por defecto). Al
+`show_renew_dialog` para renovar a mano entre 1 y 7 días (7 por defecto). Al
 terminar se vuelve a la vista de origen; con "Back to servers" / "Back to copy"
-se vuelve sin esperar.
+se vuelve sin esperar. En mount, la tarjeta de un servidor montado avisa cuando las credenciales de su montaje caducan
+(o caducan en menos de `STS_MARGEN_MONTAJE_DIAS`, fuera de un job) y ofrece "Remount".
 
 ## `meta_fields.py` (solo bifrost-transfer)
 

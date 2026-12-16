@@ -38,6 +38,13 @@ tests/
       test_processes.py            # reconocer los `rclone mount` en la salida de ps / PowerShell
       test_s3_mount.py             # el comando de montaje: servidor entero, solo lectura y opciones
       test_rclone.py               # dónde se busca rclone: FLET_ASSETS_DIR, assets de la app, PATH
+      test_perfiles_rclone.py      # perfiles de rclone en memoria y el entorno que recibe rclone (sin rclone.conf)
+      test_secreto.py              # la contraseña envuelta no sale en repr, str, f-strings ni logs
+      test_credenciales_minio.py   # credenciales STS en memoria, margen de renovación y que rclone las reciba por entorno
+      test_renovar_todos.py        # pedir las credenciales de todos los servidores al entrar (avance, tiempo de espera, otro usuario)
+      test_duracion_sts.py         # 7 días en local; en un job de Slurm, lo que le queda
+      test_sftp_perfiles.py        # perfiles SFTP efímeros solo en memoria
+      test_smb_perfiles.py         # perfiles SMB de NetApp en memoria, desmontaje y filtro de shares sin acceso
     ci/
       test_next_version.py         # versión de cada build según los commits, Release-As y notas de la release
 
@@ -124,6 +131,15 @@ significa "pasa" en cada grupo:
   `get_rclone_executable()` encuentra el rclone de la app sin `FLET_ASSETS_DIR`, da prioridad a
   `FLET_ASSETS_DIR` y falla con `EnvironmentError` si no hay rclone en ningún sitio. Usa una app
   falsa en una carpeta temporal: no comprueba que exista el rclone real ni que funcione.
+- **Credenciales y perfiles en memoria** (`test_perfiles_rclone.py`, `test_credenciales_minio.py`,
+  `test_sftp_perfiles.py`, `test_smb_perfiles.py`, `test_secreto.py`, `test_renovar_todos.py`,
+  `test_duracion_sts.py`): que un perfil se convierte en las variables `RCLONE_CONFIG_<PERFIL>_<CLAVE>` (con los
+  secretos fuera de los argumentos y del log técnico), que no se escribe nada en disco, que cada proceso solo recibe
+  los perfiles que usa, que al entrar otra cuenta no queda ninguna credencial de la anterior, que un servidor que falla
+  no impide los demás ni el aviso de avance, que el tiempo de espera llega hasta la petición a MinIO, la duración y el
+  margen (3 días, 1 para montar, 0 en un job) y el desmontaje de shares (parar el rclone y forzar con `fusermount`).
+  También el filtro de acceso a shares de NetApp con un `rclone` simulado (`ok`/`denied`/`notfound`/`unknown`; un tiempo
+  agotado no esconde el share). Usan dobles de `rclone` y de las respuestas de MinIO: no prueban contra el servidor real.
 - **Versión de cada build** (`tests/unit/ci/test_next_version.py`): qué versión sale de cada
   tipo de commit (y de varios a la vez), `Release-As` (también uno que no es mayor que la
   última release, que debe fallar), que las ramas que no son `main` nunca publican, la versión

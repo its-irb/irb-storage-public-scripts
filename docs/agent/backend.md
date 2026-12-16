@@ -10,9 +10,14 @@ backend (internal MinIO requests use `verify=False`).
 
 | Module | Key functions |
 |---|---|
-| `common/auth.py` — STS, rclone profile, LDAP | `get_credentials(endpoint, username, password, durationseconds)` → temporary STS credentials (HTTP timeout 30 s); `configure_rclone()`; `get_session_info(profile)` → `SessionInfo`; `validar_credenciales_ldap()`. |
-| `common/constants.py` | `MINIO_SERVERS` (its order is the order on screen: mount's cards and transfer's server list, whose first entry is preselected: `minio`, `minio-archive`, `irbminio`), `DEFAULT_S3_REGION`, `REPO`, `__version__`, `EMOJI_FONT_FILENAME`, `LDAP_SERVER_URL`, `LDAP_BASE_DN`, `STS_RENEWAL_THRESHOLD_DAYS` (3), `STS_AUTO_RENEWAL_DAYS` (7), `NO_LDAP` (`BIFROST_NO_LDAP=1`). |
-| `common/rclone.py` — rclone resolution | `get_rclone_executable()` — looks for rclone in (1) `FLET_ASSETS_DIR/bin/` (packaged apps and `flet run`), (2) `app_assets_dir()/bin/` (dev with `python src/main.py`, also web mode), (3) PATH (web/cluster); raises `EnvironmentError` if not found. `app_assets_dir()` — the running app's `src/assets/`, next to the file of the `config` module (None if `config` has no file, as in the tests); it does not climb folders from `shared/`, which is in `site-packages` once `bifrost-shared` is installed. `common/updates.get_emoji_font_asset_path()` uses it too. `obtener_ruta_rclone_conf()` (runs `rclone config file`; result cached with `lru_cache`), `rclone_lsd()` (folders only — S3 destination), `_subprocess_kwargs()`. |
+| `common/auth.py` — STS, in-memory profiles, LDAP | `get_credentials(endpoint, username, password, durationseconds, timeout=30)` → temporary STS credentials; `guardar_credenciales_minio(...)` → keeps them as an in-memory rclone profile (`SESION`); `renovar_perfil(perfil, endpoint, usuario, contrasena, extra_config, segundos, timeout)` → `"ok"`, `"denied"`, `"unreachable"` or `"error"`; `renovar_credenciales_de_todos(usuario, contrasena, dias, on_progreso, timeout)` → `{server: result}`, one thread per server, `on_progreso(server, result)` as each ends; `descartar_credenciales_de_otro_usuario(usuario)` (drops everything in memory if a token belongs to someone else); `hay_que_renovar_credenciales(perfil, usuario, umbral_dias)`; `get_session_info(profile)` → `SessionInfo`; `caducidad_de_credenciales(perfil)`; `tiempo_texto(timedelta)`; `validar_credenciales_ldap()`. |
+| `common/constants.py` | `MINIO_SERVERS` (its order is the order on screen: mount's cards and transfer's server list, whose first entry is preselected: `minio`, `minio-archive`, `irbminio`), `DEFAULT_S3_REGION`, `REPO`, `__version__`, `EMOJI_FONT_FILENAME`, `LDAP_HOST`, `LDAP_PORT` (636), `LDAP_CERT_NAME` (`irbedir3`), `LDAP_BASE_DN`, `STS_DURACION_DIAS` (7, MinIO's maximum), `STS_MARGEN_DIAS` (3: margin to launch a copy or check), `STS_MARGEN_MONTAJE_DIAS` (1: margin to mount), `NO_LDAP` (`BIFROST_NO_LDAP=1`). |
+| `common/rclone.py` — rclone resolution | `get_rclone_executable()` — looks for rclone in (1) `FLET_ASSETS_DIR/bin/` (packaged apps and `flet run`), (2) `app_assets_dir()/bin/` (dev with `python src/main.py`, also web mode), (3) PATH (web/cluster); raises `EnvironmentError` if not found. `app_assets_dir()` — the running app's `src/assets/`, next to the file of the `config` module (None if `config` has no file, as in the tests); it does not climb folders from `shared/`, which is in `site-packages` once `bifrost-shared` is installed. `common/updates.get_emoji_font_asset_path()` uses it too. `obscurecer(password)` (`rclone obscure -`, the password goes through stdin, never as an argument), `rclone_lsd()` (folders only — S3 destination), `_subprocess_kwargs()`. |
+| `common/perfiles_rclone.py` — in-memory rclone profiles | There is no `rclone.conf`: a `PerfilRclone(nombre, opciones, secretos)` is what a config section used to be and lives only in memory (`AlmacenPerfiles`; the process-wide store is `SESION`). `entorno_rclone(perfiles, base)` / `entorno_para(*perfiles, base=None)` build the environment of an rclone process: one `RCLONE_CONFIG_<PROFILE>_<KEY>` variable per option. Every rclone launch passes `env=entorno_para(<its profiles>)` (only the profiles that process needs, e.g. a long `rclone mount` does not get other servers' credentials); an unknown profile is not added, so rclone says the remote does not exist. `nombre_de_remoto(ruta)` → profile of an rclone path or `None` for a local path; `vista_diagnostico()` → configuration with secrets masked (`***`) for the technical log. `CLAVES_SECRETAS`: `access_key_id`, `secret_access_key`, `session_token`, `pass`. |
+| `common/secreto.py` | `Contrasena(valor)`: the user's password wrapped so it does not leak into a log, a traceback or a `repr`; `revelar(valor)` returns the text at the exact point that needs it (LDAP bind, STS request, NetApp proxy). |
+| `common/proceso_seguro.py` | `proteger_proceso(log_file)`: disables core dumps (`desactivar_volcados`) and enables `faulthandler` (`activar_traza_de_caida`) so a crash leaves a text trace without program data. Both `main.py` call it at start. |
+| `common/duracion_sts.py` — how long STS credentials last | `duracion_sts_segundos(dias=STS_DURACION_DIAS)`: `dias` on the user's computer; inside a SLURM job (`en_un_job()`), what is left of the job if that is less (`segundos_restantes_del_job()` reads `squeue -h -j $SLURM_JOB_ID -o %L`; 24 h reserve if it cannot be read), always between 15 min and 7 days (MinIO's limits). `parsear_tiempo_squeue()`. |
+| `common/ldap_server.py` | `ldap_server(timeout)`: LDAPS (`LDAP_HOST:636`) verifying the server certificate against the IRB CA embedded as `IRB_CA_PEM` (a public CA certificate, valid until 2031-05-05) and the name `LDAP_CERT_NAME`; if it cannot be verified the connection is cut before sending anything and never retried unencrypted. `es_error_tls(error)`. Shared by the login and `transfer/ldap_groups.py`. |
 | `common/updates.py` — autoupdate | `_parse_version()`, `check_update_version()`, `should_check_for_updates()`, `get_update_file_suffix()`, `download_new_binary()`, `extract_windows_installer()`, `build_windows_update_script()`, `get_emoji_font_asset_path()`. |
 | `common/ui_helpers.py` — Flet ⇄ threading | `ui_call(page, fn)`, `safe_thread(page, target)`. |
 | `common/logs.py` — technical log, reports, export | `setup_logging()`, `log_dir()`, `report_path()`, `write_report()`, `rclone_log_path()`, `open_in_file_browser()`, `export_logs_zip(sessions=EXPORTED_SESSIONS)` → path of the zip, in `~/Downloads` (0600) with the logs of the last 5 sessions and the copy, check and Tag Manager reports of those sessions. |
@@ -28,20 +33,31 @@ backend (internal MinIO requests use `verify=False`).
 | `transfer/ldap_groups.py` | `get_ldap_groups()`. |
 | `transfer/rclone_ops.py` — listing/system | `rclone_lsjson()` (folders + files — SFTP), `rclone_list_files_only()`, `list_prefix_folders()`, `obtener_num_cpus()`, `traducir_ruta_a_remote()`. Listings raise `RuntimeError` when rclone fails (never `[]` on error). |
 | `transfer/s3_tags.py` — boto3 / S3 tagging | `get_s3_client_from_profile()`, `read_object_tags()` (→ `(tags, upload date)`; the date is the object's `LastModified`, `None` if it cannot be read), `apply_tags_to_object()` (one file; raises the boto3 exception), `apply_tags_to_prefix()` / `apply_tags_to_keys()` → `TagRun` (pages of 1,000, 8 in parallel; `stop` event = Cancel; stops by itself on expired credentials, no network, clock skew or no permission on the first 20; texts via `final_lines()`, `problem_lines()`, `log_line()`), `get_bucket_tags()` (returns `dict[str, str]`; empty if there are no tags or on error), `construir_tag_string()`. All of them replace the whole tag set of the object. |
-| `transfer/sftp.py` — ephemeral SFTP profiles | `crear_perfil_rclone_sftp()`, `generar_nombre_perfil_sftp()`, `validar_conexion_sftp()`, `eliminar_perfil_rclone()`, `limpiar_perfiles_rclone_con_prefijo()`. |
-| `transfer/smb.py` — SMB/CIFS + share mounts | `construir_credenciales_smb()`, `obtener_shares_accesibles()`, `obtener_perfiles_rclone_config()`, `crear_perfil_rclone_smb()`, `actualizar_password_perfiles_rclone()`, `configurar_perfiles_smb_si_faltan()`, `montar_share_rclone()` (uses `mount_and_wait`; added to `mounts_activos` only if it mounts), `montar_shares_seleccionados()` → `dict[share, MountError]`, `construir_recursos_cifs_dict()`, `generar_punto_montaje()` (Windows: drive letter from `obtener_letra_unidad_disponible()`), `montar_share_rclone()`, `desmontar_todos_los_shares()`. |
+| `transfer/sftp.py` — ephemeral SFTP profiles | `perfil_sftp()`, `registrar_perfil_sftp()` (keeps the profile in memory; password obscured with `obscurecer`), `olvidar_perfil_sftp()`, `generar_nombre_perfil_sftp()` (`sftp-src-<random>`), `validar_conexion_sftp()`. |
+| `transfer/smb.py` — SMB/CIFS + share mounts | `construir_credenciales_smb()`, `obtener_shares_accesibles()` (asks the NetApp proxy, certificate verified: `ProxyError(motivo)`), `nombre_perfil_smb()`, `perfil_smb()`, `registrar_perfiles_smb()` (in-memory profile per server, password obscured), `comprobar_acceso_share(perfil, share, timeout=15)` → `(state, detail)` with state `ok`/`denied`/`notfound`/`unknown` from `rclone lsd <perfil>:/<share> --retries 1 --low-level-retries 1`, `filtrar_shares_con_acceso(shares, usuario_smb)` → `(visible, hidden)` (8 in parallel; `unknown` stays visible; hidden ones go only to the log: `netapp: N of M share(s) can be opened; hidden: …`), `montar_share_rclone()` (uses `mount_and_wait`; added to `mounts_activos` only if it mounts), `montar_shares_seleccionados()` → `dict[share, MountError]`, `construir_recursos_cifs_dict()`, `generar_punto_montaje()` (Windows: drive letter from `obtener_letra_unidad_disponible()`), `desmontar_todos_los_shares()` (stops the share's rclone, then `fusermount -u -z`). |
 
 ## STS session token — `get_session_info(profile)`
 
-Reads the `session_token` of the rclone profile from the real `rclone.conf`
-(`obtener_ruta_rclone_conf()`, the same file `configure_rclone()` writes) and
-decodes the JWT once. Returns `None` when there is no file, profile or token;
-otherwise a frozen `SessionInfo(usuario, remaining)` with `expired`,
-`needs_renewal(usuario, threshold_days)` (true if the token belongs to another
-user, cannot be read or expires in ≤ `threshold_days`) and `remaining_text()`
-(`"6d 23h"`, `"expired"`, `"unknown"`). The `rclone.conf` path is cached for
-the whole process; call `obtener_ruta_rclone_conf.cache_clear()` if
-`RCLONE_CONFIG` changes at runtime.
+Reads the `session_token` of the in-memory profile (`SESION.obtener(profile)`;
+nothing is read from disk) and decodes the JWT once. Returns `None` when there
+is no profile or token; otherwise a frozen `SessionInfo(usuario, remaining)` with
+`expired`, `needs_renewal(usuario, threshold_days)` (true if the token belongs to
+another user, cannot be read or expires in ≤ `threshold_days`) and
+`remaining_text()` (`"6d 23h"`, `"5h 20min"`, `"expired"`, `"unknown"`).
+`hay_que_renovar_credenciales(perfil, usuario)` uses `STS_MARGEN_DIAS`; inside a
+job the margin is 0 (credentials last as long as the job and renewing does not
+extend them).
+
+## Credentials live only in memory
+
+There is no `rclone.conf`: MinIO, NetApp and SFTP profiles are kept in `SESION`
+and reach rclone through environment variables (see `perfiles_rclone.py`), which
+only the owner of the process and root can read (`/proc/<pid>/environ`), unlike
+arguments (`/proc/<pid>/cmdline`) or a shared file. The LDAP password is wrapped
+in `Contrasena` and dropped after the login; when it is needed again (renewing a
+server, mounting a NetApp share, the margin before a copy) the UI asks for it
+with `pedir_contrasena`. BIFROST does not clean entries that previous versions
+left in the user's `rclone.conf`.
 
 ## LDAP — `validar_credenciales_ldap(creds)`
 
@@ -49,7 +65,8 @@ Returns `(True, None)` or `(False, reason)`. Reasons: `"invalid"` (no
 credentials), `"user_not_found"`, `"invalid_password"`, `"vpn"` (server name
 cannot be resolved: `LDAPSocketOpenError('invalid server address')`),
 `"network"` (any other `LDAPCommunicationError`: timeout, refused connection),
-`"error"` (any other exception). Connection and response timeouts are
+`"error"` (any other exception). The connection is LDAPS and
+verifies the certificate (`ldap_server.py`). Connection and response timeouts are
 `LDAP_TIMEOUT = 10` s; the username is escaped in the `(cn=...)` search filter.
 The login view shows the same message for `user_not_found` and
 `invalid_password` so it does not reveal whether a user exists.

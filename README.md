@@ -43,7 +43,7 @@ This README is a quick reference for running and packaging the apps.
 bifrost-mount/            # MinIO folder mounting app
   src/
     main.py               # GUI (Flet). Entry point: startup, technical log, navigation, exit cleanup
-    views/                # servers.py + server_card.py: one card per MinIO server
+    views/                # servers.py + server_card.py: one card per MinIO server; winfsp_dialog.py
     config.py             # APP_INFO
     version.py
     assets/bin/           # Bundled binaries (rclone) — downloaded, not versioned
@@ -56,7 +56,7 @@ bifrost-transfer/         # Data copy app (desktop + web)
   src/
     main.py               # GUI (Flet). Entry point: web-mode detection, navigation, OOD ASGI app
     web_session.py        # Web-mode session store
-    views/                # shares, rclone_browser, local_fs, copy, tag_manager
+    views/                # shares (NetApp), rclone_browser, local_fs, copy, tag_manager
     meta_fields.py        # Metadata profiles, lab filter
     config.py             # APP_INFO
     version.py
@@ -69,8 +69,15 @@ bifrost-transfer/         # Data copy app (desktop + web)
 shared/                   # bifrost-shared package
   bifrost_backend/        # Shared business logic (LDAP, STS, rclone, SMB, S3)
     backend.py            #   facade re-exporting common/, mount/ and transfer/
+    common/               #   auth, constants, rclone, logs, shutdown, updates... and the security modules:
+                          #   perfiles_rclone (in-memory rclone profiles), secreto (password wrapper),
+                          #   duracion_sts (credential lifetime), ldap_server (verified LDAPS), proceso_seguro (no core dumps)
+    mount/                #   mounting of MinIO servers (s3_mount, mount_points, processes, preflight...)
+    transfer/             #   copy/check, SFTP, SMB (NetApp), S3 tags, LDAP groups
   bifrost_frontend/       # Theme, shared Flet components and shared views
     frontend.py           #   facade re-exporting theme.py, components.py and views/
+    views/                #   login, minio, entrada (post-login load), credentials, margen (credential margin before a
+                          #   long operation), password_dialog, renew_dialog, update
   linux-assets-downloader.sh
   macos-assets-downloader.sh
   macos-rclone-downloader.sh
@@ -114,9 +121,23 @@ The Tag Manager bucket browser also includes the same **"Filter by lab…"** fie
 
 Like the copy screen, it has a **LOGS** panel and saves a report of each operation (`reports/tags-<date>.log`). Errors open a window with what happened and what to do (**Try again** / **Cancel**); a folder can be stopped with **Cancel** while its tags are being applied, and a file's editor only opens once its current tags have been read.
 
+## Sign-in and credentials
+
+After the LDAP check, both apps go straight to the servers screen (the MinIO server list in bifrost-transfer, the server cards in bifrost-mount). The screen appears at once but is **disabled until the credentials of every MinIO server have arrived**: each server shows "Getting credentials..." and then how long they last, or why they could not be obtained ("password not accepted", "could not connect"; the login waits at most 10 s per server). A server that failed can still be chosen and asks for the password when it is used. In web mode (Open OnDemand) the NetApp share list is prepared at the same time, in the background: it does not block the screen, and the **NetApp** button shows a loading indicator if it is pressed before the list is ready.
+
+Security model:
+
+- **No `rclone.conf`.** MinIO, NetApp (SMB) and SFTP credentials live only in memory (`bifrost_backend/common/perfiles_rclone.py`) and each rclone process receives just the profiles it needs through `RCLONE_CONFIG_<PROFILE>_<KEY>` environment variables. Nothing is written to, or read from, the user's rclone configuration file.
+- **The password is dropped after sign-in** (it is wrapped in `Contrasena`, `common/secreto.py`, so it does not leak into logs or tracebacks). When it is needed again (renewing credentials, mounting a NetApp share, a long operation whose credentials are about to expire) a password dialog asks for it and checks it against LDAP.
+- **LDAPS with a verified certificate**: the login sends the password only to `irbedir3`, whose certificate must be signed by the IRB CA bundled in `common/ldap_server.py`; if it cannot be verified the connection is cut before anything is sent.
+- **Core dumps are disabled** at startup (`common/proceso_seguro.py`) so that a crash does not write the memory, with the passwords and credentials in it, to disk.
+- **Back to login closes the session**: it discards the credentials in memory and, after confirmation, unmounts what was mounted.
+
+Credential lifetime (`shared/bifrost_backend/common/constants.py`, `common/duracion_sts.py`): `STS_DURACION_DIAS = 7` on the user's machine; inside a Slurm job (Open OnDemand) it is what is left of the job, between 15 minutes and 7 days (MinIO's limits), and they are never renewed. `STS_MARGEN_DIAS = 3`: before launching a copy or a check, credentials with less than that left are offered for renewal (the sign-in always requests fresh ones); `STS_MARGEN_MONTAJE_DIAS = 1` is the margin before mounting. In Open OnDemand the margin is zero: they are only requested again if they already expired.
+
 ## Mounting (bifrost-mount)
 
-After signing in, bifrost-mount shows one card per MinIO server (`minio`, `minio-archive`, `irbminio`). **Mount** (or a double-click on the card) mounts the whole server, read-only, with its buckets as folders: on Windows in the first free drive letter (`X:\<bucket>`), on macOS and Linux in `~/rclone-mounts/<server>/<bucket>`. Each card shows how long the server's MinIO credentials last and where it is mounted, and has **Unmount** and **Renew credentials**; credentials are renewed automatically when mounting if they are about to expire, and if the renewal fails (for example without VPN) the screen offers **Try again** and **Back to servers**. Every screen has a back button at the top left and shows the signed-in user at the top right. Closing the app unmounts the servers it mounted. Folder listings are cached for 12 hours, so a file just added to MinIO may need an unmount and mount to appear. User guide: [docs/user/mount-buckets.md](docs/user/mount-buckets.md).
+After signing in, bifrost-mount shows one card per MinIO server (`minio`, `minio-archive`, `irbminio`). **Mount** (or a double-click on the card) mounts the whole server, read-only, with its buckets as folders: on Windows in the first free drive letter (`X:\<bucket>`), on macOS and Linux in `~/rclone-mounts/<server>/<bucket>`. Each card shows how long the server's MinIO credentials last and where it is mounted, and has **Unmount** and **Renew credentials**; credentials are renewed automatically when mounting if they have less than a day left, and if the renewal fails (for example without VPN) the screen offers **Try again** and **Back to servers**. Every screen has a back button at the top left and shows the signed-in user at the top right. **Back to login** asks to unmount whatever is mounted and closes the session. Closing the app unmounts the servers it mounted. Folder listings are cached for 12 hours, so a file just added to MinIO may need an unmount and mount to appear. User guide: [docs/user/mount-buckets.md](docs/user/mount-buckets.md).
 
 ---
 
@@ -358,7 +379,7 @@ Flet starts in local dev), and who manages shutdown (`server_managed`). That is 
 
 `IS_WEB` is computed only in `bifrost-transfer/src/main.py` (it depends on
 `__name__`). The modules that were moved out of `main.py` and read it
-(`web_session.py`, `views/shares.py`, `views/copy.py`, `views/tag_manager.py`)
+(`web_session.py`, `views/shares.py`, `views/copy.py`, `views/tag_manager.py`, `views/rclone_browser.py`)
 receive its value through `_propagar_is_web()`.
 
 The ASGI server Flet uses for web mode is **Hypercorn**, which runs a single asyncio event loop for the entire application. Each browser tab opens an independent WebSocket with its own `page` instance.
@@ -369,7 +390,7 @@ For local development in web mode:
 flet run --web
 ```
 
-To simulate OOD production mode (with CIFS flow):
+To simulate OOD production mode (with the NetApp flow, button **NetApp**):
 
 ```bash
 BIFROST_CLUSTER=1 python src/main.py --web
@@ -387,7 +408,7 @@ To handle this, `_WEB_SESSIONS` (defined in `bifrost-transfer/src/web_session.py
 _WEB_SESSIONS: dict[str, dict] = {}
 ```
 
-The TTL of a session is the lifetime of the Hypercorn process (i.e., the lifetime of the OOD job). The LDAP password is **never** stored here.
+The TTL of a session is the lifetime of the Hypercorn process (i.e., the lifetime of the OOD job). The LDAP password is **never** stored here, and neither are the credentials: `perfil_rclone` is only the *name* of the rclone profile, whose credentials live in memory (see "Sign-in and credentials") and are requested again on restore.
 
 Each entry contains:
 
@@ -419,7 +440,7 @@ When the user closes and reopens the tab:
 2. `main(page)` re-executes from scratch for that page
 3. On reaching login, `go_login()` (default `resume=True`) checks if a session exists for `_LAST_WEB_USER[0]`
 4. If so, shows the login with `username` pre-filled and the `on_login_success_with_restore` callback
-5. The user only enters the **password** (LDAP re-auth), skipping MinIO server selection and share download
+5. The user only enters the **password** (LDAP re-auth), skipping MinIO server selection; with that password the credentials of all servers (and, in OOD, the NetApp share list) are requested again, showing a simple "Signing you in..." wait
 6. If the password is correct, jumps directly to the copy view (`_build_copy_content`)
 7. `_build_copy_content` detects the active session and launches the `_replay` thread
 

@@ -69,23 +69,25 @@ docs/superpowers/         # Historical feature specs and plans
 ## Shared vs app-specific
 
 **Shared (`shared/`)**:
-- `bifrost_backend` — LDAP, rclone (exec, profiles, copy/check, listing), STS
-  and the STS session token (`get_session_info`), SMB/CIFS, boto3 tagging,
-  `ui_call()`, `safe_thread()`, autoupdate. Shared constants live in
-  `bifrost_backend.common.constants` (`MINIO_SERVERS`, LDAP URL/base DN,
-  `STS_RENEWAL_THRESHOLD_DAYS`, `STS_AUTO_RENEWAL_DAYS`, `NO_LDAP`). See
+- `bifrost_backend` — LDAPS, rclone (exec, in-memory profiles passed by
+  environment variables, copy/check, listing), STS and the STS session token
+  (`get_session_info`), SMB/CIFS, boto3 tagging, `ui_call()`, `safe_thread()`,
+  autoupdate. There is no `rclone.conf`. Shared constants live in
+  `bifrost_backend.common.constants` (`MINIO_SERVERS`, LDAP host/port/base DN,
+  `STS_DURACION_DIAS`, `STS_MARGEN_DIAS`, `STS_MARGEN_MONTAJE_DIAS`, `NO_LDAP`). See
   [backend.md](backend.md).
 - `bifrost_frontend` — theme (`C_BG`, `C_PRIMARY`, …, `tint`), components
   (`btn_primary`, `btn_secondary`, `btn_nav`, `nav_bar`, `styled_field`,
-  `expiry_chip`, `open_dialog`, `show_dialog`, `show_issue`, `show_confirm`,
+  `expiry_chip`, `ChipCaducidad`, `ServerIdentity`, `build_loading_content`, `open_dialog`, `show_dialog`, `show_issue`, `show_confirm`,
   `ErrorBanner`, `build_header`) and the views and dialogs shared by both apps
   (`build_update_content`, `build_login_content`, `build_minio_content`,
-  `build_credentials_content`, `show_renew_dialog`). Each app does
+  `build_credentials_content`, `show_renew_dialog`, `pedir_contrasena`, `asegurar_margen`,
+  `CargaInicial`/`iniciar_carga`/`renovar_todo_y_seguir`). Each app does
   `from bifrost_frontend.frontend import *`. See [frontend.md](frontend.md).
 
 **App-specific**:
 - `src/main.py` — entry point: startup, view navigation (mount: login ⇄
-  servers ⇄ credentials; transfer: login ⇄ minio ⇄ credentials → copy; every
+  servers ⇄ credentials; transfer: login ⇄ minio → copy (⇄ credentials); every
   screen has a back button to the previous one), the technical log (`backend.setup_logging(...)`)
   and exit cleanup (`backend.register_shutdown(...)`). In `bifrost-transfer` it
   also computes `IS_WEB` and builds the cluster ASGI app.

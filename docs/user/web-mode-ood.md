@@ -56,14 +56,24 @@ cannot do from your own computer.
 ### Steps
 
 1. Launch **Bifrost** from **Sandbox Apps** in Open OnDemand and sign in.
+   You go straight to the list of MinIO servers. For a few seconds the servers
+   are faded while BIFROST gets your access pass for each one (see
+   [getting-started.md](getting-started.md#sign-in)); then choose yours. At the
+   same time, BIFROST starts preparing the list of your NetApp shares with the
+   password you just typed, so you are not asked for it again.
 2. Choose the **source** of the data:
-   - **The Z drive**: click **Mount NetApp** and double-click your lab's
-     share to make it available first. Once mounted, you find it in
-     `~/netapp-mount/<your user>/<share>`. If a share cannot be mounted, a
-     window explains why and what to do, and its row shows **Error —
-     details** to see it again. The details file is in the `rclone` folder of
-     your session (next to `reports`). To go back to the copy screen, click
-     **Back to copy** at the top left.
+   - **The Z drive**: click **NetApp**. The list of your shares needs a few
+     seconds to appear: the screen shows **Checking which shares you can
+     open...** where the list goes (and **Loading your NetApp shares...** if
+     you click **NetApp** before BIFROST has finished preparing them; it
+     opens by itself when it is ready). The shares that the server does not let you
+     open (no permission, or not available) are left out of the list. Double-click your lab's share to make it available first;
+     shares you already mounted are marked **Mounted**. Once mounted, you
+     find it in `~/netapp-mount/<your user>/<share>`. If a share cannot be
+     mounted, a window explains why and what to do, and its row shows
+     **Error — details** to see it again. The details file is in the `rclone`
+     folder of your session (next to `reports`). To go back to the copy
+     screen, click **Back to copy** at the top left.
    - **SFTP**: click **SFTP** and enter host and username (password is
      optional).
    - **Scratch or other cluster folders**: type their path.
@@ -77,6 +87,25 @@ cannot do from your own computer.
 The files appear in the MinIO destination folder, and the log panel ends with a
 summary of how the copy went (see
 [transfer-data.md](transfer-data.md#what-the-summary-of-a-copy-means)).
+
+### Your MinIO access pass lasts as long as your session
+
+In Open OnDemand, your MinIO access pass lasts as long as your session. When
+the session ends, the pass stops working, and you get a new one the next time
+you sign in. You do not need to renew it.
+
+If you start a very long copy near the end of your session, the copy stops when
+the session ends, because the pass ends with it.
+
+### Leaving: Back to login
+
+**Back to login** (on the list of servers) closes your session: BIFROST forgets
+your access passes and, if you have NetApp shares mounted, a window **Unmount
+before leaving?** asks you to confirm and unmounts them first (click **Unmount
+and go back**, or **Cancel** to stay). You cannot go back to the login while a
+copy or a check is running (a window **Operation in progress** says so): wait for
+it to finish or cancel it first. To leave a copy running, close the browser tab
+instead (see below).
 
 ## If you close the browser tab
 
@@ -132,4 +161,7 @@ If you need to keep a report, download it or copy it to another folder.
 | It takes long or says it is checking for updates | It is probably reconnecting. Wait for the reconnection banner to finish loading. |
 | It asks for the password again after you reopen the tab | It is expected: it shows your username and **Resuming previous session**. Type your IRB password and you go back to the copy screen where you were. If instead you clicked **Back to login**, you sign in again normally and choose the server. |
 | It cannot connect | Check that you are on the cluster network and that the Nexica VPN is on. |
+| A server shows an orange warning after you sign in (**password not accepted**, **could not connect**, **unexpected error**) | BIFROST could not get the access pass for that server. For **could not connect**, check the VPN. You can still choose that server: BIFROST asks for your password. The other servers are not affected. |
+| A NetApp share you expect is not in the list | The list leaves out the shares that the server does not let you open (no permission, or not available). If you need one that is missing, ask ITS or your group's data manager to check your access. |
+| **NetApp** shows an error with **Retry** | BIFROST could not prepare the list of shares when you signed in. Click **Retry**, type your password in the window **NetApp shares** and click **List shares**. |
 | An error shows a **code** (for example `NET501-1103-141526`) | Follow what it says under **What you can do**. If it keeps happening, send ITS the code and the `output.log` file of your session (see [Logs and reports](#logs-and-reports) and [Error codes](troubleshooting.md#error-codes)). |

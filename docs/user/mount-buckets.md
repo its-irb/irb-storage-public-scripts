@@ -37,13 +37,21 @@ Use something else if:
 ## How to mount a folder
 
 1. Open **Bifrost mount** and sign in.
-2. You see one card per **MinIO server** (`minio`, `minio-archive`, `irbminio`).
-   Each server is mounted whole: all the buckets you can see appear inside it
-   as folders.
-3. Click **Mount** on the server's card (or double-click the card). If your
-   MinIO access pass needs renewing, BIFROST renews it first and comes back to
-   mount (if that renewal fails, see "If something goes wrong"). BIFROST checks
-   that the server really answers before it says **Mounted!** and opens it.
+2. You go straight to the list: one card per **MinIO server** (`minio`,
+   `minio-archive`, `irbminio`). Each server is mounted whole: all the buckets
+   you can see appear inside it as folders. For a few seconds the cards are
+   faded and their buttons do not work, while BIFROST gets your access pass for
+   each server (each card says **Getting credentials...**). When the card shows
+   **Credentials expire in …**, it is ready. If it shows an orange warning
+   (**password not accepted**, **could not connect** or **unexpected error**),
+   the app could not get the pass for that server; you can still use it and the
+   app will ask for your password (see "If something goes wrong").
+3. Click **Mount** on the server's card (or double-click the card). If the
+   access pass of that server has less than 1 day left (or it has none),
+   BIFROST shows the renewal screen first and asks for your password, renews
+   the pass and comes back to mount (if that renewal fails, see "If something
+   goes wrong"). BIFROST checks that the server really answers before it says
+   **Mounted!** and opens it.
 4. If the server is already mounted, the button says **Open** and just opens
    it again. If macOS disconnected it (for example, after you clicked
    **Disconnect** when the connection was lost), BIFROST mounts it again.
@@ -76,6 +84,31 @@ Explorer window, or a program with a file open), the app tells you it could not
 be unmounted: close what is using it and click **Unmount** again. Closing
 Bifrost mount also unmounts the servers it mounted.
 
+Clicking **Back to login** closes your session, so it unmounts what you have
+mounted: a window **Unmount before leaving?** lists the servers and, if you click
+**Unmount and go back**, unmounts them and takes you to the sign-in screen (see
+[getting-started.md](getting-started.md#sign-out)).
+
+## When the access pass of a mounted server runs out
+
+A mounted server keeps the access pass it had when you mounted it, and it stops
+being readable when that pass expires. The card tells you before it happens
+(except on the cluster, where the pass lasts as long as your session): **The
+credentials of this mount expire in …. Remount before then to keep it
+working.** When it has expired, the card says **The credentials of this mount
+have expired, so it can no longer read from MinIO. Remount it to renew them.**
+
+1. Close the files you have open from that server.
+2. Click **Remount** on the card.
+3. In the window **Remount <server>**, type your IRB password and click **Renew
+   and remount**. BIFROST renews the pass, unmounts the server and mounts it
+   again.
+
+**Expected result**: the card shows **Mounted at …** again and the warning
+disappears. Anything you had open from that server stops during the remount.
+If the password is wrong or the server cannot be reached, a window **Credentials
+not renewed** says why and the server is not remounted.
+
 ## Limits
 
 - Opening very large folders can be slow, because MinIO takes longer to list
@@ -90,7 +123,9 @@ Bifrost mount also unmounts the servers it mounted.
 | Problem | What to do |
 |---|---|
 | A window says **Could not mount the server** | Follow what its **What you can do** box says. If the problem continues, click **Export logs…** and send the file to ITS with the error code shown at the bottom of the window (the button next to the code copies it) (see [Error codes](troubleshooting.md#error-codes)). |
-| **MinIO access expired** | Click **Renew credentials** and mount again. |
+| **MinIO access expired** | Click **Renew credentials** and mount again. If the server is already mounted and its card says the credentials have expired, click **Remount** (see "When the access pass of a mounted server runs out"). |
+| A card shows an orange warning (**password not accepted**, **could not connect** or **unexpected error**) after you sign in | BIFROST could not get the access pass for that server. For **could not connect**, check that the Nexica VPN is on. In any case, click **Mount** on that card: BIFROST asks for your password and tries again. If it keeps failing, contact ITS. |
+| The cards stay faded after you sign in | BIFROST is still getting the access passes (up to 10 seconds per server). Wait until each card shows **Credentials expire in …** or an orange warning. |
 | The renewal screen says it **cannot connect to MinIO** (when you mount, or after **Renew credentials**) | Check that the Nexica VPN is on and click **Try again**. To leave that screen, click **Back to servers** at the top left; you do not need to close the app. |
 | Mac: **BIFROST cannot open the mounted folder** | In **System Settings → Privacy & Security → Files and Folders**, allow BIFROST to access network volumes, then mount again. |
 | **The folder did not respond** | MinIO did not answer in time. Check that the Nexica VPN is on and try again. |
@@ -101,4 +136,6 @@ Bifrost mount also unmounts the servers it mounted.
 | Windows: it does not mount, or a driver error appears | Accept the automatic WinFsp installation offered by the app, or install it from `winfsp.dev`, then try again. |
 | It cannot connect | Check that the Nexica VPN is on and mount again. |
 | You do not see a bucket inside the server | You probably do not have access. Ask your group's data manager. |
-| The label on a server's card is red or orange (**Credentials expire in …**) | Your MinIO access pass for that server is about to run out. Click **Renew credentials** on the card (see [getting-started.md](getting-started.md#renew-your-minio-access-pass-by-hand)). |
+| The label on a server's card is red or orange (**Credentials expire in …**) | Your MinIO access pass for that server is about to run out. Click **Renew credentials** on the card (see [getting-started.md](getting-started.md#renew-your-minio-access-pass-by-hand)). If that server is mounted, a mount keeps the pass it started with: use **Remount** instead. |
+| A window says **Please wait** when you click **Back to login** | BIFROST is still mounting, unmounting or checking a server. Try again in a moment. |
+| A window **Unmount before leaving?** appears when you click **Back to login** | Going back closes your session, so BIFROST unmounts your servers first. Click **Unmount and go back**, or **Cancel** to stay. If a server cannot be unmounted, close what is using it and try again. |

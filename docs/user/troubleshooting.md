@@ -135,11 +135,37 @@ Find the message you see in red under the password field:
 
   Then close and open the app again.
 
+## A server shows an orange warning after you sign in
+
+**Symptom**: right after you sign in, the list of MinIO servers is faded for a
+few seconds and then one server shows an orange warning instead of **Credentials
+expire in …**.
+
+While the servers are faded, BIFROST is getting an access pass for each one,
+waiting at most 10 seconds per server. The other servers are not affected, and
+you can still use the one with the warning: BIFROST asks for your password when
+you choose or mount it.
+
+| Warning | What it means | What to do |
+|---|---|---|
+| password not accepted | That MinIO server did not accept your password. | Choose or mount the server and type your password again. If it still fails, contact ITS: your account may not have access to that server. |
+| could not connect | BIFROST could not reach that server. | Check that the Nexica VPN is on, then choose or mount the server again. |
+| unexpected error | Something unexpected went wrong. | Try again. If it keeps happening, contact ITS with the time it happened and send your logs (see [Send your logs to ITS](#send-your-logs-to-its)). |
+
 ## You do not see the MinIO server or folder you expect
 
 - You probably do **not have access** yet. Ask your group's data manager to
   give you permission.
 - Check that you signed in with the **right username**.
+
+## A NetApp share is missing from the list (cluster)
+
+On the cluster, **NetApp** lists only the shares that the server lets you open.
+A share that exists but does not let you in (no permission), or that is not
+available, is left out of the list. If you need one that is missing, ask ITS or
+your group's data manager to check your access. If the list shows an error with
+**Retry**, click **Retry**, type your password in the window **NetApp shares**
+and click **List shares**.
 
 ## A folder does not mount, or does not unmount (Bifrost mount)
 

@@ -185,9 +185,20 @@ Detalle y decisiones: `docs/superpowers/plans/PLAN-logging-improvements.md`.
   - Al elegir el servidor, `server selected: minio (https://…)` y la decisión de renovar
     (`hay_que_renovar_credenciales`): `credentials: profile=… token_user=… login_user=… expiry=6d 20h → valid`
     (o `→ renewal needed`).
-  - Al renovar: `credentials: renewing profile=… days=7 current=…` y `credentials: renewed profile=… expiry=…`;
-    si MinIO no las da, `sts: request failed: http=… code=… message=… request_id=…` (o
-    `sts: unexpected response: … body=…`, en una línea y hasta 300 caracteres).
+  - Al entrar (tras el login), `credentials: requested for all servers (N s): …` con el resultado de cada servidor
+    (`ok`, `denied`, `unreachable`, `error`); si lo que había en memoria era de otra persona,
+    `credentials: those in memory belong to another user; discarding all before the login of …`.
+  - Al renovar: `credentials: renewing profile=… days=7 current=…` y `credentials: renewed profile=… expiry=…`
+    (los perfiles se guardan en memoria; el log DEBUG de `credentials: profile kept in memory` los muestra con los
+    secretos ocultos); si MinIO no las da, `sts: request failed: http=… code=… message=… request_id=…` (o
+    `sts: unexpected response: … body=…`, en una línea y hasta 300 caracteres). Si BIFROST no puede leer lo que
+    le queda al job de Slurm, `sts: could not run squeue …` / `could not read the remaining time of job …`.
+- **Lista de NetApp** (`bifrost.netapp`, solo OOD): `netapp: N share(s) ready at login (access not checked yet)` al
+  preparar la lista, y al abrirla por primera vez `netapp share X: access ok|denied|notfound|unknown (detalle)` por
+  share y `netapp: N of M share(s) can be opened; hidden: DocSign_its (notfound), lmb (denied) (… s)`. Ahí está la
+  lista de shares que no se enseñan al usuario (no se avisa de ellos en pantalla); `hidden: none` indica que el proxy ya
+  no devuelve shares que no se pueden abrir. En DEBUG, el perfil SMB con los secretos ocultos. Al volver al login,
+  `unmount <carpeta>: rclone PIDs …` y `still mounted after … s, forcing` por share.
 - **Otras líneas** (PR 5): `update check: current=… latest=… → up to date` (o `→ update available`; WARNING si
   falla), `web session saved/cleared for …` (DEBUG), `APP shutdown requested (reason=window|SIGTERM|SIGINT)` y,
   al cerrar la NetApp, `unmount <carpeta>: done` / `still mounted (<causa>)` por share.
@@ -203,10 +214,21 @@ Detalle y decisiones: `docs/superpowers/plans/PLAN-logging-improvements.md`.
 ## Seguridad
 
 - La contraseña LDAP **nunca** se persiste en el modo web (`_WEB_SESSIONS`
-  guarda estado de sesión pero no credenciales).
-- Los perfiles rclone SFTP efímeros (`sftp-src-*`) almacenan la contraseña
-  ofuscada con `rclone obscure` y se eliminan al final de la sesión y en cada
-  login (ver [frontend.md](frontend.md)).
+  guarda estado de sesión pero no credenciales). En ninguna app se guarda tras el login: se suelta y se vuelve a pedir
+  solo cuando hace falta (ver [backend.md](backend.md#credenciales-y-secretos-en-memoria)).
+- **BIFROST no lee ni escribe el `rclone.conf` del usuario.** Las credenciales de MinIO, los perfiles SMB de NetApp y
+  los SFTP efímeros (`sftp-src-*`, con la contraseña ofuscada con `rclone obscure`, que es reversible) viven solo en
+  memoria y rclone los recibe por variables de entorno `RCLONE_CONFIG_<PERFIL>_<CLAVE>` (solo las de los perfiles que
+  cada proceso usa). Un entorno solo lo pueden leer el dueño del proceso y root; los argumentos y un fichero
+  compartido, no. Los SFTP se olvidan al desconectar y al salir de la copia; todo se descarta al volver al login.
+- **Las entradas que versiones anteriores dejaron en el `rclone.conf`** de los usuarios (`sftp-src-*`,
+  `<usuario>-smbmount-<host>`, credenciales de MinIO) **no las limpia BIFROST**: de eso se encarga ITS.
+- Los volcados de memoria están desactivados (`RLIMIT_CORE` a 0) y `faulthandler` deja en el log la función y la línea
+  de un fallo grave (`proteger_proceso`). El log técnico enmascara secretos (JWT, `password=`…) y los perfiles se
+  escriben siempre con sus secretos ocultos (`PerfilRclone.vista()`).
+- El login y los grupos van por LDAPS verificando el certificado contra la CA del IRB (`IRB_CA_PEM` en
+  `common/ldap_server.py`: certificado público; caduca el 2031-05-05, y el código lleva un `TODO` a la espera de que ITS
+  confirme su huella por otra vía). El proxy de NetApp también se consulta verificando su certificado.
 - No incluir valores sensibles (credenciales, tokens, connection strings) en
   documentación, commits ni artefactos; usar marcadores.
 

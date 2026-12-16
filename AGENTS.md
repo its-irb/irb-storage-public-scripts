@@ -30,6 +30,9 @@ English). Documentation methodology: `docs/documentation-methodology.md`.
 - In `bifrost-transfer`, `IS_WEB` is computed only in `src/main.py`; a module that
   reads it declares `IS_WEB = False` and must be added to `_propagar_is_web()`.
 - Automated tests (pytest) cover pure logic only (`tests/`, `bifrost-transfer/tests/`); validate UI changes by running the app (`flet run`).
+- Credentials live only in memory: there is no `rclone.conf`. Profiles are in `SESION` (`common/perfiles_rclone.py`)
+  and each rclone process receives them through `env=entorno_para(...)`; never write a secret to disk, a log or a
+  command line. The LDAP password is a `Contrasena` and is dropped after the login.
 - Commit types decide the release version when they reach `main` (`.github/scripts/next_version.py`):
   `feat` → minor, `fix`/`perf`/`revert`/`build` → patch, `!` or `BREAKING CHANGE:` → major,
   `Release-As: X.Y.Z` in a commit body forces it; `docs`/`style`/`refactor`/`test`/`ci`/`chore` release nothing.
@@ -45,4 +48,6 @@ confirmation.
 
 ## Known false positives for secrets
 
-None registered.
+- `shared/bifrost_backend/common/ldap_server.py`, constant `IRB_CA_PEM`: public certificate of the IRB CA
+  (the one that signs the LDAP server's certificate), not a secret. It is embedded on purpose so the login
+  verifies the server before sending the password.

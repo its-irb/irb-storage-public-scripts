@@ -33,7 +33,11 @@ Use something else if:
    [getting-started.md](getting-started.md)).
 2. You are on the **copy** screen, after choosing your MinIO server. The card
    at the top shows which server it is. To change it, click **Back to servers**
-   at the top left and choose another one.
+   at the top left and choose another one. (Right after you sign in, the servers
+   are faded for a few seconds while BIFROST gets your access pass for each
+   one; wait until they switch on. If one shows an orange warning, you can still
+   choose it and BIFROST asks for your password; see
+   [getting-started.md](getting-started.md#sign-in).)
 3. You know three things:
    - the **source**: where the data is now (a folder on your computer, the Z
      drive, or an SFTP server);
@@ -103,9 +107,11 @@ click copy again.
 1. Choose the **source**.
 2. Choose the **destination** folder in MinIO.
 3. Choose the **profile** and fill in the fields.
-4. Click **Copy data**. The log panel shows the progress: first BIFROST
-   compares your files with what is already in MinIO, then it copies the ones
-   that are missing.
+4. Click **Copy data**. If your MinIO access pass has 3 days or less left, a
+   window asks you to renew it first (see
+   [getting-started.md](getting-started.md#renew-before-a-copy-a-check-or-a-mount)).
+   The log panel then shows the progress: first BIFROST compares your files
+   with what is already in MinIO, then it copies the ones that are missing.
 5. When it finishes, click **Check data** to confirm that the original and
    the copy are identical.
 
@@ -191,3 +197,7 @@ cluster it goes to the same reports folder.
 | The summary shows an **error code** (for example `CPY103-1103-141526`) | Follow its "What you can do" line. If it keeps happening, click **Export logs…** and send the file to ITS with the code (see [Error codes](troubleshooting.md#error-codes)). |
 | A window says **Option not allowed** | Some options in **Additional rclone flags (advanced)** cannot be used. Remove them, or put back the default values. |
 | The label on the server card at the top is red or orange (**Credentials expire in …**), or you are about to start a long copy | Your MinIO access pass is about to run out. Click **Renew credentials**, on that card, before copying (see [getting-started.md](getting-started.md#renew-your-minio-access-pass-by-hand)). |
+| A window **Credentials expire soon** or **Credentials needed** appears when you click **Copy data** or **Check data** | The copy (or check) needs a fresh access pass so it does not stop halfway. Click **Renew and copy** (or **Renew and check**) and type your password. With **Credentials expire soon** you can also click **Continue anyway** to start with the pass you have. |
+| A notice says **The credentials expired during the copy** (or **the check**) | The pass ran out while it was running. Click **Renew and resume** and type your password: the copy starts again and skips the files already copied. A check starts again from the beginning. |
+| A window **Credentials not renewed** appears | The password was not accepted or BIFROST could not reach MinIO (check that the Nexica VPN is on). The copy or check was not started; try again. |
+| A window **Operation in progress** appears when you click **Back to login** (Open OnDemand) | A copy or a check is still running. Wait for it to finish, or cancel it, and go back to the login afterwards. |
